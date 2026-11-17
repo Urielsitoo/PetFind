@@ -6,53 +6,61 @@ import {
   TouchableOpacity,
   StyleSheet,
   Alert,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   Image,
 } from 'react-native';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
-import { auth } from '../../config/firebase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function RegisterScreen({ navigation }: any) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [loading, setLoading] = useState(false);
 
   const handleRegister = async () => {
+    // 1. Validar que no haya campos vacíos
     if (!email.trim() || !password.trim() || !confirmPassword.trim()) {
       Alert.alert('Campos incompletos', 'Por favor llena todos los campos.');
       return;
     }
 
+    // 2. Validar que las dos contraseñas coincidan
     if (password !== confirmPassword) {
       Alert.alert('Error', 'Las contraseñas no coinciden.');
       return;
     }
 
+    // 3. Validar longitud mínima
     if (password.length < 6) {
       Alert.alert('Contraseña débil', 'La contraseña debe tener al menos 6 caracteres.');
       return;
     }
 
-    setLoading(true);
     try {
-      await createUserWithEmailAndPassword(auth, email.trim(), password);
-      Alert.alert('¡Cuenta creada!', 'Te has registrado exitosamente.', [
-        { text: 'OK', onPress: () => navigation.goBack() }
+      // 4. Estructura JSON con el contador de visitas para la regla del profesor
+      const usuarioData = {
+        email: email.trim(),
+        isLoggedIn: true,
+        visitas: 1, // 1ª vez: Tras registrarse, al reiniciar pedirá login
+        fechaRegistro: new Date().toISOString(),
+      };
+
+      // Guardamos la sesión en el dispositivo en formato JSON
+      await AsyncStorage.setItem('@sesion_usuario', JSON.stringify(usuarioData));
+
+      // 5. Redirección directa al menú principal (MainApp / Inicio)
+      Alert.alert('¡Cuenta creada!', 'Te has registrado exitosamente en PetFind.', [
+        {
+          text: 'Continuar',
+          onPress: () => {
+            navigation.replace('MainApp');
+          },
+        },
       ]);
-    } catch (error: any) {
-      let message = 'No se pudo registrar la cuenta.';
-      if (error.code === 'auth/email-already-in-use') {
-        message = 'Este correo ya está registrado.';
-      } else if (error.code === 'auth/invalid-email') {
-        message = 'El formato del correo no es válido.';
-      }
-      Alert.alert('Error de Registro', message);
-    } finally {
-      setLoading(false);
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo guardar la sesión localmente.');
+      console.log('Error al guardar sesión:', error);
     }
   };
 
@@ -63,7 +71,7 @@ export default function RegisterScreen({ navigation }: any) {
     >
       <ScrollView contentContainerStyle={styles.scrollContainer} keyboardShouldPersistTaps="handled">
         
-        {/* Encabezado */}
+        {/* Encabezado con Logo oficial */}
         <View style={styles.header}>
           <View style={styles.logoClipContainer}>
             <Image
@@ -76,17 +84,16 @@ export default function RegisterScreen({ navigation }: any) {
           <Text style={styles.subtitle}>Únete a la comunidad de PetFind</Text>
         </View>
 
-        {/* Formulario */}
+        {/* Formulario de Registro */}
         <View style={styles.form}>
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Correo Electrónico</Text>
+            <Text style={styles.label}>Correo Electrónico o Usuario</Text>
             <TextInput
               style={styles.input}
               placeholder="tu@correo.com"
               placeholderTextColor="#A09382"
               value={email}
               onChangeText={setEmail}
-              keyboardType="email-address"
               autoCapitalize="none"
             />
           </View>
@@ -104,7 +111,7 @@ export default function RegisterScreen({ navigation }: any) {
           </View>
 
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Confirmar Contraseña</Text>
+            <Text style={styles.label}>Confirmar Contraseña (2da vez)</Text>
             <TextInput
               style={styles.input}
               placeholder="••••••••"
@@ -115,16 +122,12 @@ export default function RegisterScreen({ navigation }: any) {
             />
           </View>
 
+          {/* Botón Guardar / Entrar */}
           <TouchableOpacity
             style={styles.primaryButton}
             onPress={handleRegister}
-            disabled={loading}
           >
-            {loading ? (
-              <ActivityIndicator color="#FFF8DF" />
-            ) : (
-              <Text style={styles.primaryButtonText}>Registrarse</Text>
-            )}
+            <Text style={styles.primaryButtonText}>Guardar / Entrar</Text>
           </TouchableOpacity>
         </View>
 
@@ -209,6 +212,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 10,
     elevation: 3,
+    shadowColor: '#3D3425',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 5,
   },
   primaryButtonText: {
     color: '#FFF8DF',

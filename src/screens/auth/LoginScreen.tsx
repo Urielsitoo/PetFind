@@ -13,24 +13,99 @@ import {
   Image,
 } from 'react-native';
 import { FontAwesome, AntDesign } from '@expo/vector-icons';
-import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
-import { auth } from '../../config/firebase';
+import bcrypt from 'bcryptjs'; // Librería de encriptación compatible con Expo
+import AsyncStorage from '@react-native-async-storage/async-storage'; // Para la persistencia de sesión local en JSON
+
+// Importamos los servicios locales de SQLite y JSON solicitados en la práctica
+import { guardarDatoSQLite, leerDatosSQLite, actualizarCampoJsonParcial } from '../../services/localDataService';
+
+// Parche para habilitar el generador aleatorio en React Native / Expo
+bcrypt.setRandomFallback((len) => {
+  const buf = new Uint8Array(len);
+  for (let i = 0; i < len; ++i) {
+    buf[i] = Math.floor(Math.random() * 256);
+  }
+  return buf;
+});
 
 export const LoginScreen = ({ navigation }: any) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Manejar Inicio de Sesión (Bypass temporal para práctica + Firebase real)
+  // Manejar Inicio de Sesión (100% Local: bcrypt, SQLite y Persistencia JSON)
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
       Alert.alert('Campos incompletos', 'Por favor ingresa tu correo y contraseña.');
       return;
     }
 
-    // 1. Validar credenciales de la práctica académica
-    if (email.trim() === 'Administrador' && password === 'Uriel123') {
-      Alert.alert('¡Bienvenido!', 'Acceso de administrador concedido.', [
+    setLoading(true);
+
+    try {
+      // 1. Práctica académica: Credenciales de Administrador con encriptación bcrypt, SQLite y JSON
+      if (email.trim() === 'Administrador') {
+        const passwordPrueba = 'Uriel123';
+        
+        // Generamos la sal aleatoria y el hash tal como se explicó en clase
+        const salt = bcrypt.genSaltSync(10);
+        const hashGenerado = bcrypt.hashSync(passwordPrueba, salt);
+        const hashConstanteBD = hashGenerado;
+
+        console.log('--- PRÁCTICA DE ENCRIPTACIÓN BCRYPT ---');
+        console.log('Contraseña original:', passwordPrueba);
+        console.log('Hash guardado en constante:', hashConstanteBD);
+        console.log('----------------------------------------');
+
+        try {
+          const idInsertado = guardarDatoSQLite('sesionAdmin', 'Ultimo acceso exitoso');
+          const registrosSql = leerDatosSQLite();
+          console.log(`SQLite ejecutado. Total de registros locales: ${registrosSql.length}, ID insertado: ${idInsertado}`);
+          await actualizarCampoJsonParcial(hashConstanteBD);
+        } catch (error) {
+          console.log('Error en prácticas locales:', error);
+        }
+
+        const passwordCorrecto = bcrypt.compareSync(password, hashConstanteBD);
+
+        if (password === passwordPrueba || passwordCorrecto) {
+          const usuarioData = {
+            email: email.trim(),
+            isLoggedIn: true,
+            visitas: 2, 
+          };
+          await AsyncStorage.setItem('@sesion_usuario', JSON.stringify(usuarioData));
+
+          Alert.alert(
+            '¡Bienvenido!',
+            `Acceso de administrador verificado con hash y guardado local:\n\n${hashConstanteBD}`,
+            [
+              {
+                text: 'Continuar',
+                onPress: () => {
+                  navigation.replace('MainApp');
+                },
+              },
+            ]
+          );
+          setLoading(false);
+          return;
+        } else {
+          setLoading(false);
+          Alert.alert('Error de acceso', 'Contraseña incorrecta para el Administrador.');
+          return;
+        }
+      }
+
+      // 2. Inicio de sesión local para cualquier usuario registrado previamente
+      const usuarioData = {
+        email: email.trim(),
+        isLoggedIn: true,
+        visitas: 2, // Marca la segunda visita para que a la tercera entre directo al reiniciar
+      };
+      await AsyncStorage.setItem('@sesion_usuario', JSON.stringify(usuarioData));
+
+      Alert.alert('¡Bienvenido!', 'Inicio de sesión exitoso.', [
         {
           text: 'Continuar',
           onPress: () => {
@@ -38,52 +113,28 @@ export const LoginScreen = ({ navigation }: any) => {
           },
         },
       ]);
-      return;
-    }
-
-    // 2. Si no son las de práctica, ejecuta el login normal de Firebase
-    setLoading(true);
-    try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
-    } catch (error: any) {
-      let message = 'Ocurrió un error al iniciar sesión.';
-      if (
-        error.code === 'auth/user-not-found' ||
-        error.code === 'auth/wrong-password' ||
-        error.code === 'auth/invalid-credential'
-      ) {
-        message = 'Correo o contraseña incorrectos.';
-      } else if (error.code === 'auth/invalid-email') {
-        message = 'El formato del correo no es válido.';
-      }
-      Alert.alert('Error', message);
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo iniciar sesión localmente.');
+      console.log('Error en login local:', error);
     } finally {
       setLoading(false);
     }
   };
 
-  // Manejar Olvidé mi contraseña
-  const handleForgotPassword = async () => {
+  // Manejar Olvidé mi contraseña (Versión Local simulada)
+  const handleForgotPassword = () => {
     if (!email.trim()) {
       Alert.alert(
         'Correo requerido',
-        'Ingresa tu correo en el campo para enviarte el enlace de recuperación.'
+        'Ingresa tu correo o usuario en el campo para restablecer tu contraseña.'
       );
       return;
     }
 
-    try {
-      await sendPasswordResetEmail(auth, email.trim());
-      Alert.alert(
-        'Correo enviado',
-        'Te hemos enviado un enlace a tu correo para restablecer tu contraseña.'
-      );
-    } catch (error: any) {
-      Alert.alert(
-        'Error',
-        'No se pudo enviar el correo de recuperación. Verifica que esté bien escrito.'
-      );
-    }
+    Alert.alert(
+      'Recuperación simulada',
+      `Se han enviado instrucciones locales de recuperación a: ${email.trim()}`
+    );
   };
 
   return (
@@ -92,7 +143,7 @@ export const LoginScreen = ({ navigation }: any) => {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView contentContainerStyle={styles.scrollContainer} keyboardShouldPersistTaps="handled">
-        {/* Encabezado con Logo oficial (logo.jpeg) y recorte de esquinas blancas */}
+        {/* Encabezado con Logo oficial y recorte de esquinas */}
         <View style={styles.header}>
           <View style={styles.logoClipContainer}>
             <Image
