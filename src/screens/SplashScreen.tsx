@@ -1,39 +1,17 @@
 import React, { useEffect } from 'react';
-import { View, StyleSheet, ActivityIndicator, Image } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { View, Text, StyleSheet, ActivityIndicator, Image } from 'react-native';
 
 export const SplashScreen = ({ navigation }: any) => {
   useEffect(() => {
-    const verificarSesionProfesor = async () => {
-      try {
-        const jsonValue = await AsyncStorage.getItem('@sesion_usuario');
+    const timer = setTimeout(() => {
+      navigation.replace('Login');
+    }, 2000);
 
-        setTimeout(() => {
-          if (jsonValue !== null) {
-            const sesion = JSON.parse(jsonValue);
-
-            // 2ª Vez (Tras registro): Si visitas es 1, obliga a mostrar el Login[cite: 10]
-            if (sesion.visitas === 1) {
-              navigation.replace('Login');
-            } else {
-              // 3ª Vez en adelante: Entra directo al Inicio sin pedir login[cite: 10]
-              navigation.replace('MainApp');
-            }
-          } else {
-            navigation.replace('Login');
-          }
-        }, 2000);
-      } catch (e) {
-        navigation.replace('Login');
-      }
-    };
-
-    verificarSesionProfesor();
+    return () => clearTimeout(timer);
   }, [navigation]);
 
   return (
     <View style={styles.container}>
-      {/* Contenedor que recorta las esquinas blancas del logo */}
       <View style={styles.logoClipContainer}>
         <Image
           source={require('../../assets/logo.jpeg')}
@@ -41,6 +19,8 @@ export const SplashScreen = ({ navigation }: any) => {
           resizeMode="cover"
         />
       </View>
+
+      <Text style={styles.title}>PetFind</Text>
 
       <ActivityIndicator size="large" color="#3D3425" style={styles.loader} />
     </View>
@@ -50,21 +30,28 @@ export const SplashScreen = ({ navigation }: any) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFF8DF', // Fondo crema unificado[cite: 10]
+    backgroundColor: '#FFF8DF',
     justifyContent: 'center',
     alignItems: 'center',
   },
   logoClipContainer: {
-    width: 220,
-    height: 220,
+    width: 200,
+    height: 200,
     borderRadius: 45,
-    overflow: 'hidden', // Oculta los bordes blancos externos[cite: 10]
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
   logoImage: {
-    width: '122%', // Escala levemente para sacar los bordes blancos de la vista[cite: 10]
+    width: '122%',
     height: '122%',
+  },
+  title: {
+    fontSize: 34,
+    fontWeight: 'bold',
+    color: '#3D3425',
+    marginTop: 18,
+    letterSpacing: 1,
   },
   loader: {
     position: 'absolute',

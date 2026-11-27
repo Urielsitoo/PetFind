@@ -1,560 +1,916 @@
 // src/screens/CompanionScreen.tsx
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react'; // useState maneja la lista de mascotas, la activa y los modales
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  TextInput,
-  Dimensions,
-  PanResponder,
-  Animated,
   Image,
-} from 'react-native';
-import { COLORS, SPACING, TYPOGRAPHY, SHADOWS } from '../config/theme';
-
-const { width } = Dimensions.get('window');
-const CARD_WIDTH = (width - SPACING.lg * 2 - SPACING.md) / 2;
-
-// Catálogo completo mapeado a tus archivos de assets/dogs
-const DOG_BREEDS = [
-  { id: 'd1', name: 'Chihuahua', image: require('../../assets/dogs/chihuahua.jpeg') },
-  { id: 'd2', name: 'Doberman', image: require('../../assets/dogs/doberman.png') },
-  { id: 'd3', name: 'French Bulldog', image: require('../../assets/dogs/french_bulldog.png') },
-  { id: 'd4', name: 'Golden Retriever', image: require('../../assets/dogs/golde_retriever.png') },
-  { id: 'd5', name: 'Husky', image: require('../../assets/dogs/husky.png') },
-  { id: 'd6', name: 'Labrador Retriever', image: require('../../assets/dogs/labrador_retriever.png') },
-  { id: 'd7', name: 'Pastor Alemán', image: require('../../assets/dogs/pastor_aleman.jpeg') },
-  { id: 'd8', name: 'Perro Salchicha', image: require('../../assets/dogs/perro_salchicha.png') },
-  { id: 'd9', name: 'Pomeranian', image: require('../../assets/dogs/pomeranian.png') },
-  { id: 'd10', name: 'Poodle', image: require('../../assets/dogs/poodle.png') },
-  { id: 'd11', name: 'Pug', image: require('../../assets/dogs/pug.png') },
-  { id: 'd12', name: 'Shih Tzu', image: require('../../assets/dogs/shih_tzu.png') },
-];
-
-// Catálogo completo mapeado a tus archivos de assets/cats
-const CAT_BREEDS = [
-  { id: 'c1', name: 'Atigrado Naranja', image: require('../../assets/cats/gato_atigrado_naranja.png') },
-  { id: 'c2', name: 'Blanco con Negro', image: require('../../assets/cats/gato_blanco_con_negro.png') },
-  { id: 'c3', name: 'Gato Gris', image: require('../../assets/cats/gato_gris.png') },
-  { id: 'c4', name: 'Manchas Cafés', image: require('../../assets/cats/gato_mancha_cafes.png') },
-  { id: 'c5', name: 'Gato Negro', image: require('../../assets/cats/gato_negro.png') },
-  { id: 'c6', name: 'Gato Persa', image: require('../../assets/cats/gato_persa.png') },
-  { id: 'c7', name: 'Gato Siamés', image: require('../../assets/cats/gato_siames.png') },
-  { id: 'c8', name: 'Tres Colores', image: require('../../assets/cats/gato_tres_colores.png') },
-];
-
-const VACCINES_LIST = [
-  { id: 'v1', name: 'Rabia' },
-  { id: 'v2', name: 'Múltiple / Triple Felina' },
-  { id: 'v3', name: 'Parvovirus / Quinta' },
-  { id: 'v4', name: 'Desparasitación Interna' },
-  { id: 'v5', name: 'Bordetella' },
-];
+  StatusBar,
+  Switch,
+  TextInput,
+  Alert,
+} from 'react-native'; // componentes nativos de interfaz
+import { SafeAreaView } from 'react-native-safe-area-context'; // protege márgenes en iPhone y Android
+import { Ionicons } from '@expo/vector-icons'; // iconos vectoriales
+import { COLORS, SPACING, TYPOGRAPHY, SHADOWS } from '../config/theme'; // paleta oficial de PetFind
+import { BottomSheet } from '../components/shared/BottomSheet'; // hoja deslizable que cierra al tocar fuera
+import { MediaGalleryModal, pickImageNative } from '../components/shared/PhotoPickerField'; // galería y cámara nativas
+import {
+  RegisteredPet,
+  VaccineInfo,
+  buildAppliedVaccineRecord,
+  getTodayFormatted,
+} from '../components/companion/companionData';
+import { PetRegistrationModal } from '../components/companion/PetRegistrationModal';
 
 export const CompanionScreen = () => {
-  const [isFormOpen, setIsFormOpen] = useState(false);
-  const [isCatalogOpen, setIsCatalogOpen] = useState(false);
+  // Arreglo de mascotas registradas (permite tener varios perros y gatos a la vez)
+  const [pets, setPets] = useState<RegisteredPet[]>([]);
+  const [activePetId, setActivePetId] = useState<string | null>(null);
 
-  // Mascota activa
-  const [registeredPet, setRegisteredPet] = useState<any>(null);
+  // Controladores de modales y hojas deslizables
+  const [registrationVisible, setRegistrationVisible] = useState(false);
+  const [editingPet, setEditingPet] = useState<RegisteredPet | null>(null);
+  const [photoSheetVisible, setPhotoSheetVisible] = useState(false);
+  const [galleryModalVisible, setGalleryModalVisible] = useState(false);
 
-  // Campos del Formulario
-  const [petName, setPetName] = useState('');
-  const [species, setSpecies] = useState<'dog' | 'cat'>('dog');
-  const [selectedBreed, setSelectedBreed] = useState<any>(null);
-  const [petAge, setPetAge] = useState('');
-  const [appliedVaccines, setAppliedVaccines] = useState<string[]>([]);
+  // Hoja de registro de vacuna pendiente (exige fecha real y veterinaria para evitar toques falsos)
+  const [vaccineToRegister, setVaccineToRegister] = useState<VaccineInfo | null>(null);
+  const [vaccineDateInput, setVaccineDateInput] = useState('');
+  const [vaccineClinicInput, setVaccineClinicInput] = useState('');
 
-  // Animaciones de Posición X
-  const formTranslateX = useRef(new Animated.Value(width)).current;
-  const catalogTranslateX = useRef(new Animated.Value(width)).current;
+  // Mascota actualmente seleccionada en la barra superior
+  const activePet = pets.find((p) => p.id === activePetId) || pets[0] || null;
 
-  const openForm = () => {
-    setIsFormOpen(true);
-    Animated.timing(formTranslateX, {
-      toValue: 0,
-      duration: 250,
-      useNativeDriver: true,
-    }).start();
+  // Abre el modal en modo "Nueva mascota" (campos vacíos)
+  const handleOpenNewPet = () => {
+    setEditingPet(null);
+    setRegistrationVisible(true);
   };
 
-  const closeForm = () => {
-    Animated.timing(formTranslateX, {
-      toValue: width,
-      duration: 250,
-      useNativeDriver: true,
-    }).start(() => {
-      setIsFormOpen(false);
-    });
+  // Abre el modal en modo "Editar mascota actual"
+  const handleOpenEditPet = () => {
+    if (!activePet) return;
+    setEditingPet(activePet);
+    setRegistrationVisible(true);
   };
 
-  const openCatalog = () => {
-    setIsCatalogOpen(true);
-    Animated.timing(catalogTranslateX, {
-      toValue: 0,
-      duration: 250,
-      useNativeDriver: true,
-    }).start();
-  };
-
-  const closeCatalog = () => {
-    Animated.timing(catalogTranslateX, {
-      toValue: width,
-      duration: 250,
-      useNativeDriver: true,
-    }).start(() => {
-      setIsCatalogOpen(false);
-    });
-  };
-
-  // Gesto Deslizar a la derecha en Formulario
-  const formPanResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, gestureState) => gestureState.dx > 20 && Math.abs(gestureState.dy) < 30,
-      onPanResponderMove: (_, gestureState) => {
-        if (gestureState.dx > 0) formTranslateX.setValue(gestureState.dx);
-      },
-      onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dx > 120) {
-          closeForm();
-        } else {
-          Animated.spring(formTranslateX, { toValue: 0, useNativeDriver: true }).start();
-        }
-      },
-    })
-  ).current;
-
-  // Gesto Deslizar a la derecha en Catálogo
-  const catalogPanResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, gestureState) => gestureState.dx > 20 && Math.abs(gestureState.dy) < 30,
-      onPanResponderMove: (_, gestureState) => {
-        if (gestureState.dx > 0) catalogTranslateX.setValue(gestureState.dx);
-      },
-      onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dx > 120) {
-          closeCatalog();
-        } else {
-          Animated.spring(catalogTranslateX, { toValue: 0, useNativeDriver: true }).start();
-        }
-      },
-    })
-  ).current;
-
-  const toggleVaccine = (vaccineName: string) => {
-    if (appliedVaccines.includes(vaccineName)) {
-      setAppliedVaccines(appliedVaccines.filter((v) => v !== vaccineName));
+  // Guarda una mascota nueva en el arreglo o actualiza la que estaba en edición
+  const handleSavePet = (savedPet: RegisteredPet, isEdit: boolean) => {
+    if (isEdit) {
+      setPets((prev) => prev.map((p) => (p.id === savedPet.id ? savedPet : p)));
     } else {
-      setAppliedVaccines([...appliedVaccines, vaccineName]);
+      setPets((prev) => [...prev, savedPet]);
     }
+    setActivePetId(savedPet.id);
   };
 
-  const handleSavePet = () => {
-    if (!petName || !selectedBreed) {
-      alert('Por favor ingresa el nombre de tu mascota y selecciona su raza/especie.');
+  // Actualiza la foto real de la mascota activa
+  const handleSetCustomPhoto = (uri: string) => {
+    if (!activePet) return;
+    setPets((prev) =>
+      prev.map((p) => (p.id === activePet.id ? { ...p, customPhotoUri: uri } : p))
+    );
+  };
+
+  const handleTakeRealPhoto = async () => {
+    setPhotoSheetVisible(false);
+    setTimeout(async () => {
+      const uri = await pickImageNative('camera', [1, 1]);
+      if (uri) handleSetCustomPhoto(uri);
+    }, 280);
+  };
+
+  const handleOpenGallery = () => {
+    setPhotoSheetVisible(false);
+    setTimeout(() => setGalleryModalVisible(true), 280);
+  };
+
+  // Activa o desactiva un recordatorio de horario de comida (solo notificación programada)
+  const handleToggleFeedingTime = (scheduleId: string) => {
+    if (!activePet) return;
+    setPets((prev) =>
+      prev.map((p) =>
+        p.id === activePet.id
+          ? {
+              ...p,
+              feedingSchedule: p.feedingSchedule.map((slot) =>
+                slot.id === scheduleId ? { ...slot, enabled: !slot.enabled } : slot
+              ),
+            }
+          : p
+      )
+    );
+  };
+
+  // Abre la hoja para registrar una vacuna pendiente pidiendo fecha real y veterinaria
+  const handleOpenVaccineModal = (vaccine: VaccineInfo) => {
+    setVaccineToRegister(vaccine);
+    setVaccineDateInput(getTodayFormatted());
+    setVaccineClinicInput('');
+  };
+
+  // Valida fecha y veterinaria antes de mover la vacuna de Pendiente a Al día
+  const handleConfirmVaccineRecord = () => {
+    if (!activePet || !vaccineToRegister) return;
+
+    const datePattern = /^\d{2}\/\d{2}\/\d{4}$/;
+    if (!datePattern.test(vaccineDateInput.trim())) {
+      Alert.alert('Fecha inválida', 'Ingresa la fecha en formato DD/MM/AAAA (ej. 22/11/2026).');
       return;
     }
 
-    setRegisteredPet({
-      name: petName,
-      species: species === 'dog' ? 'Perro' : 'Gato',
-      breed: selectedBreed.name,
-      image: selectedBreed.image,
-      age: petAge || '1 año',
-      appliedVaccines,
-      pendingVaccines: VACCINES_LIST.filter((v) => !appliedVaccines.includes(v.name)),
-    });
+    if (!vaccineClinicInput.trim()) {
+      Alert.alert(
+        'Falta comprobante de clínica',
+        'Escribe el nombre de la veterinaria o médico que aplicó la vacuna.'
+      );
+      return;
+    }
 
-    closeForm();
+    const newRecord = buildAppliedVaccineRecord(
+      vaccineToRegister,
+      vaccineDateInput.trim(),
+      vaccineClinicInput.trim()
+    );
+
+    setPets((prev) =>
+      prev.map((p) =>
+        p.id === activePet.id
+          ? {
+              ...p,
+              appliedVaccines: [newRecord, ...p.appliedVaccines],
+              pendingVaccines: p.pendingVaccines.filter((v) => v.id !== vaccineToRegister.id),
+            }
+          : p
+      )
+    );
+
+    setVaccineToRegister(null);
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: COLORS.background }}>
-      {/* 1. VISTA PRINCIPAL (PESTAÑA) */}
-      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <Text style={TYPOGRAPHY.h1}>🐾 Mi Compañero Virtual</Text>
-          <Text style={TYPOGRAPHY.caption}>Expediente digital, carnet de vacunas y registro</Text>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
+
+      {/* Encabezado con botón rápido para agregar otra mascota cuando ya hay al menos una */}
+      <View style={styles.header}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>Mi Compañero</Text>
+          <Text style={styles.headerSubtitle}>Expediente digital, vacunas y recordatorios</Text>
         </View>
 
-        {!registeredPet ? (
+        {pets.length > 0 && (
+          <TouchableOpacity
+            style={styles.addHeaderBtn}
+            onPress={handleOpenNewPet}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="add" size={18} color={COLORS.white} />
+            <Text style={styles.addHeaderBtnText}>Agregar</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {!activePet ? (
+          /* Vista de invitación cuando aún no hay ninguna mascota registrada */
           <View style={styles.emptyCard}>
-            <Text style={{ fontSize: 50, marginBottom: SPACING.sm }}>🐕‍🦺</Text>
-            <Text style={TYPOGRAPHY.h2}>Sin mascota registrada</Text>
-            <Text style={[TYPOGRAPHY.body, styles.emptySubtext]}>
-              Registra a tu perro o gato para personalizar su carnet de vacunas y fotos.
-            </Text>
-            <TouchableOpacity style={styles.primaryButton} onPress={openForm}>
-              <Text style={styles.primaryButtonText}>+ Registrar Nueva Mascota</Text>
+            <View style={styles.credentialPreview}>
+              <View style={styles.credentialAvatar}>
+                <Ionicons name="paw-outline" size={32} color={COLORS.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.credentialTag}>CREDENCIAL PETFIND</Text>
+                <Text style={styles.credentialTitle}>Sin mascota registrada</Text>
+                <Text style={styles.credentialSub}>Crea el expediente digital de tus compañeros</Text>
+              </View>
+            </View>
+
+            <View style={styles.benefitsList}>
+              <View style={styles.benefitRow}>
+                <Ionicons name="shield-checkmark-outline" size={18} color={COLORS.primary} />
+                <Text style={styles.benefitText}>Carnet de vacunas diferenciado para perro o gato</Text>
+              </View>
+              <View style={styles.benefitRow}>
+                <Ionicons name="notifications-outline" size={18} color={COLORS.primary} />
+                <Text style={styles.benefitText}>Recordatorios diarios de comida y refuerzos anuales</Text>
+              </View>
+              <View style={styles.benefitRow}>
+                <Ionicons name="id-card-outline" size={18} color={COLORS.primary} />
+                <Text style={styles.benefitText}>Registra a todos tus perros y gatos en un solo lugar</Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={handleOpenNewPet}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="add" size={20} color={COLORS.white} style={{ marginRight: 6 }} />
+              <Text style={styles.primaryButtonText}>Registrar a mi compañero</Text>
             </TouchableOpacity>
           </View>
         ) : (
-          <View style={styles.petCard}>
-            <View style={styles.avatarContainer}>
-              <Image source={registeredPet.image} style={styles.petAvatarImage} />
+          <>
+            {/* Selector horizontal de mascotas para alternar entre varios perros y gatos */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.petSwitcherRow}
+            >
+              {pets.map((pet) => {
+                const isSelected = pet.id === activePet.id;
+                return (
+                  <TouchableOpacity
+                    key={pet.id}
+                    style={[styles.petChip, isSelected && styles.petChipActive]}
+                    onPress={() => setActivePetId(pet.id)}
+                    activeOpacity={0.85}
+                  >
+                    {pet.customPhotoUri ? (
+                      <Image source={{ uri: pet.customPhotoUri }} style={styles.petChipAvatar} />
+                    ) : pet.image ? (
+                      <Image source={pet.image} style={styles.petChipAvatar} fadeDuration={0} />
+                    ) : (
+                      <View style={styles.petChipVector}>
+                        <Ionicons
+                          name="paw"
+                          size={14}
+                          color={isSelected ? COLORS.primary : COLORS.neutralMedium}
+                        />
+                      </View>
+                    )}
+                    <Text
+                      style={[styles.petChipText, isSelected && styles.petChipTextActive]}
+                      numberOfLines={1}
+                    >
+                      {pet.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+
+              {/* Botón adicional al final de la barra para sumar otra mascota */}
+              <TouchableOpacity
+                style={styles.petChipAdd}
+                onPress={handleOpenNewPet}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="add" size={18} color={COLORS.primary} />
+                <Text style={styles.petChipAddText}>Nueva</Text>
+              </TouchableOpacity>
+            </ScrollView>
+
+            {/* Credencial de la mascota activa: foto real, ilustración de raza o huella vectorial si es Mestizo */}
+            <View style={styles.petCard}>
+              <TouchableOpacity
+                style={styles.avatarWrapper}
+                onPress={() => setPhotoSheetVisible(true)}
+                activeOpacity={0.85}
+              >
+                {activePet.customPhotoUri ? (
+                  <Image source={{ uri: activePet.customPhotoUri }} style={styles.petAvatarImage} />
+                ) : activePet.image ? (
+                  <Image source={activePet.image} style={styles.petAvatarImage} fadeDuration={0} />
+                ) : (
+                  <View style={styles.mixedAvatarBox}>
+                    <Ionicons name="paw" size={48} color={COLORS.primary} />
+                  </View>
+                )}
+
+                {/* Botón de cámara en esquina para subir la fotografía real */}
+                <View style={styles.cameraBadge}>
+                  <Ionicons name="camera" size={17} color={COLORS.white} />
+                </View>
+              </TouchableOpacity>
+
+              {!activePet.customPhotoUri && (
+                <Text style={styles.tempAvatarHint}>
+                  Toca la cámara para subir la foto real de {activePet.name}
+                </Text>
+              )}
+
+              <Text style={styles.petName}>{activePet.name}</Text>
+              <Text style={styles.petDetails}>
+                {activePet.species} • {activePet.breed} • {activePet.age}
+              </Text>
+
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={handleOpenEditPet}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name="create-outline"
+                  size={16}
+                  color={COLORS.neutralDark}
+                  style={{ marginRight: 6 }}
+                />
+                <Text style={styles.secondaryButtonText}>Editar datos de {activePet.name}</Text>
+              </TouchableOpacity>
             </View>
 
-            <Text style={styles.petName}>{registeredPet.name}</Text>
-            <Text style={styles.petDetails}>
-              {registeredPet.species} • {registeredPet.breed} • {registeredPet.age}
-            </Text>
-
-            <TouchableOpacity style={styles.secondaryButton} onPress={openForm}>
-              <Text style={styles.secondaryButtonText}>+ Registrar Otra Mascota</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {registeredPet && (
-          <View style={styles.section}>
-            <Text style={TYPOGRAPHY.h2}>💉 Carnet de Vacunación</Text>
-            
-            <Text style={[TYPOGRAPHY.caption, { marginTop: SPACING.sm, color: COLORS.success }]}>
-              ✓ Vacunas Aplicadas ({registeredPet.appliedVaccines.length})
-            </Text>
-            {registeredPet.appliedVaccines.length === 0 ? (
-              <Text style={TYPOGRAPHY.caption}>Ninguna vacuna marcada</Text>
-            ) : (
-              registeredPet.appliedVaccines.map((v: string, index: number) => (
-                <View key={index} style={styles.vaccineRow}>
-                  <Text style={TYPOGRAPHY.body}>• {v}</Text>
-                  <View style={[styles.badge, styles.badgeOk]}>
-                    <Text style={styles.textOk}>Al día</Text>
-                  </View>
-                </View>
-              ))
-            )}
-
-            <Text style={[TYPOGRAPHY.caption, { marginTop: SPACING.md, color: COLORS.danger }]}>
-              ⚠️ Vacunas Pendientes ({registeredPet.pendingVaccines.length})
-            </Text>
-            {registeredPet.pendingVaccines.map((v: any) => (
-              <View key={v.id} style={styles.vaccineRow}>
-                <Text style={TYPOGRAPHY.body}>• {v.name}</Text>
-                <View style={[styles.badge, styles.badgePending]}>
-                  <Text style={styles.textPending}>Pendiente</Text>
-                </View>
+            {/* Agenda de notificaciones de comida (solo alertas programadas, sin botón manipulable) */}
+            <View style={styles.section}>
+              <View style={styles.sectionTitleRow}>
+                <Ionicons name="notifications-outline" size={20} color={COLORS.primary} />
+                <Text style={styles.sectionTitle}>Recordatorios de Comida</Text>
               </View>
-            ))}
-          </View>
+              <Text style={styles.sectionHelper}>
+                Activa los horarios en los que deseas recibir un aviso para alimentar a {activePet.name}.
+              </Text>
+
+              {activePet.feedingSchedule.map((slot) => (
+                <View key={slot.id} style={styles.feedingRow}>
+                  <View>
+                    <Text style={styles.feedingLabel}>{slot.label}</Text>
+                    <Text style={styles.feedingTime}>{slot.time}</Text>
+                  </View>
+                  <Switch
+                    value={slot.enabled}
+                    onValueChange={() => handleToggleFeedingTime(slot.id)}
+                    trackColor={{ false: '#E0D7C6', true: COLORS.primary }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+              ))}
+            </View>
+
+            {/* Carnet de Vacunación con respaldo de fecha y veterinaria */}
+            <View style={styles.section}>
+              <View style={styles.sectionTitleRow}>
+                <Ionicons name="medkit-outline" size={20} color={COLORS.primary} />
+                <Text style={styles.sectionTitle}>Carnet de Vacunación</Text>
+              </View>
+
+              <View style={styles.vaccineGroupHeader}>
+                <Ionicons name="checkmark-circle" size={16} color={COLORS.success} />
+                <Text style={[styles.vaccineGroupText, { color: COLORS.success }]}>
+                  Vacunas Aplicadas ({activePet.appliedVaccines.length})
+                </Text>
+              </View>
+
+              {activePet.appliedVaccines.length === 0 ? (
+                <Text style={styles.emptyVaccineText}>Ninguna vacuna registrada todavía</Text>
+              ) : (
+                activePet.appliedVaccines.map((vaccine) => (
+                  <View key={vaccine.id} style={styles.vaccineRow}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={styles.vaccineName}>{vaccine.name}</Text>
+                      <Text style={styles.vaccineDateMeta}>
+                        Aplicada: {vaccine.appliedDate} • Refuerzo: {vaccine.nextDueDate}
+                      </Text>
+                      {Boolean(vaccine.vetClinic) && (
+                        <Text style={styles.vaccineClinicText}>Clínica: {vaccine.vetClinic}</Text>
+                      )}
+                    </View>
+                    <View style={[styles.badge, styles.badgeOk]}>
+                      <Text style={styles.textOk}>Al día</Text>
+                    </View>
+                  </View>
+                ))
+              )}
+
+              <View style={[styles.vaccineGroupHeader, { marginTop: SPACING.md }]}>
+                <Ionicons name="time-outline" size={16} color={COLORS.danger} />
+                <Text style={[styles.vaccineGroupText, { color: COLORS.danger }]}>
+                  Vacunas Pendientes ({activePet.pendingVaccines.length})
+                </Text>
+              </View>
+
+              {activePet.pendingVaccines.length === 0 ? (
+                <Text style={styles.emptyVaccineText}>Todas las vacunas del esquema están completas</Text>
+              ) : (
+                activePet.pendingVaccines.map((vaccine) => (
+                  <View key={vaccine.id} style={styles.vaccineRow}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={styles.vaccineName}>{vaccine.name}</Text>
+                      <Text style={styles.vaccineDateMeta}>
+                        Refuerzo cada {vaccine.intervalMonths} meses
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.badge, styles.badgePending]}
+                      onPress={() => handleOpenVaccineModal(vaccine)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.textPending}>Registrar</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )}
+            </View>
+          </>
         )}
       </ScrollView>
 
-      {/* 2. FORMULARIO DE REGISTRO */}
-      {isFormOpen && (
-        <Animated.View
-          {...formPanResponder.panHandlers}
-          style={[styles.fullOverlayScreen, { transform: [{ translateX: formTranslateX }] }]}
-        >
-          <View style={styles.topHeader}>
-            <TouchableOpacity onPress={closeForm} style={styles.backBtn}>
-              <Text style={styles.backBtnText}>‹ Cancelar</Text>
+      {/* Modal modular para registrar una mascota nueva o editar la seleccionada */}
+      <PetRegistrationModal
+        visible={registrationVisible}
+        editingPet={editingPet}
+        onClose={() => setRegistrationVisible(false)}
+        onSave={handleSavePet}
+      />
+
+      {/* Hoja para registrar una vacuna pendiente con fecha y veterinaria obligatorias */}
+      <BottomSheet
+        visible={vaccineToRegister !== null}
+        onClose={() => setVaccineToRegister(null)}
+        title="Registrar vacuna aplicada"
+      >
+        {vaccineToRegister && (
+          <View>
+            <Text style={styles.sheetVaccineTitle}>{vaccineToRegister.name}</Text>
+            <Text style={styles.sheetVaccineSub}>
+              Ingresa los datos de tu cartilla veterinaria para calcular automáticamente el próximo refuerzo.
+            </Text>
+
+            <Text style={styles.sheetInputLabel}>Fecha de aplicación (DD/MM/AAAA)</Text>
+            <TextInput
+              style={styles.sheetInput}
+              placeholder="Ej. 22/11/2026"
+              placeholderTextColor={COLORS.neutralMedium}
+              value={vaccineDateInput}
+              onChangeText={setVaccineDateInput}
+            />
+
+            <Text style={styles.sheetInputLabel}>Veterinaria o médico responsable</Text>
+            <TextInput
+              style={styles.sheetInput}
+              placeholder="Ej. Veterinaria San Francisco"
+              placeholderTextColor={COLORS.neutralMedium}
+              value={vaccineClinicInput}
+              onChangeText={setVaccineClinicInput}
+            />
+
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={handleConfirmVaccineRecord}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.primaryButtonText}>Guardar en carnet</Text>
             </TouchableOpacity>
-            <Text style={TYPOGRAPHY.h2}>Nueva Mascota</Text>
-            <View style={{ width: 60 }} />
           </View>
+        )}
+      </BottomSheet>
 
-          <ScrollView style={{ flex: 1, paddingHorizontal: SPACING.lg }} showsVerticalScrollIndicator={false}>
-            <Text style={styles.inputLabel}>Nombre de la Mascota</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Ej. Pelusa, Rocky, Michi"
-              value={petName}
-              onChangeText={setPetName}
-            />
+      {/* Hoja deslizable para cambiar la fotografía real de la mascota activa */}
+      <BottomSheet
+        visible={photoSheetVisible}
+        onClose={() => setPhotoSheetVisible(false)}
+        title="Foto de tu compañero"
+      >
+        <TouchableOpacity style={styles.photoOption} onPress={handleOpenGallery} activeOpacity={0.75}>
+          <View style={styles.photoOptionIcon}>
+            <Ionicons name="images-outline" size={20} color={COLORS.primary} />
+          </View>
+          <Text style={styles.photoOptionText}>Elegir de la galería</Text>
+        </TouchableOpacity>
 
-            <Text style={styles.inputLabel}>Especie y Raza</Text>
-            <TouchableOpacity style={styles.selectBreedButton} onPress={openCatalog} activeOpacity={0.7}>
-              {selectedBreed ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Image source={selectedBreed.image} style={styles.smallPreviewImage} />
-                  <Text style={styles.selectBreedText}>{selectedBreed.name}</Text>
-                </View>
-              ) : (
-                <Text style={styles.selectBreedText}>🔍 Elegir Raza y Especie</Text>
-              )}
-            </TouchableOpacity>
+        <TouchableOpacity style={styles.photoOption} onPress={handleTakeRealPhoto} activeOpacity={0.75}>
+          <View style={styles.photoOptionIcon}>
+            <Ionicons name="camera-outline" size={20} color={COLORS.primary} />
+          </View>
+          <Text style={styles.photoOptionText}>Tomar foto con la cámara</Text>
+        </TouchableOpacity>
 
-            <Text style={styles.inputLabel}>Edad</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Ej. 2 años"
-              value={petAge}
-              onChangeText={setPetAge}
-            />
-
-            <Text style={styles.inputLabel}>Vacunas Aplicadas Hasta Ahora</Text>
-            {VACCINES_LIST.map((item) => {
-              const isChecked = appliedVaccines.includes(item.name);
-              return (
-                <TouchableOpacity key={item.id} style={styles.checkRow} onPress={() => toggleVaccine(item.name)}>
-                  <Text style={styles.checkText}>{isChecked ? '☑' : '⬜'} {item.name}</Text>
-                </TouchableOpacity>
+        {Boolean(activePet?.customPhotoUri) && (
+          <TouchableOpacity
+            style={styles.photoOption}
+            onPress={() => {
+              if (!activePet) return;
+              setPets((prev) =>
+                prev.map((p) => (p.id === activePet.id ? { ...p, customPhotoUri: undefined } : p))
               );
-            })}
-
-            <TouchableOpacity style={styles.saveFullButton} onPress={handleSavePet}>
-              <Text style={styles.saveFullText}>Guardar Mascota</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </Animated.View>
-      )}
-
-      {/* 3. CATÁLOGO CON FOTO A PANTALLA COMPLETA Y NOMBRE SOBREPUESTO */}
-      {isCatalogOpen && (
-        <Animated.View
-          {...catalogPanResponder.panHandlers}
-          style={[styles.fullOverlayScreen, { transform: [{ translateX: catalogTranslateX }] }]}
-        >
-          <View style={styles.topHeader}>
-            <TouchableOpacity onPress={closeCatalog} style={styles.backBtn}>
-              <Text style={styles.backBtnText}>‹ Volver</Text>
-            </TouchableOpacity>
-            <Text style={TYPOGRAPHY.h2}>Catálogo de Mascotas</Text>
-            <View style={{ width: 60 }} />
-          </View>
-
-          <View style={{ flex: 1, paddingHorizontal: SPACING.lg }}>
-            <View style={styles.tabsRow}>
-              <TouchableOpacity
-                style={[styles.tabButton, species === 'dog' && styles.tabButtonActive]}
-                onPress={() => setSpecies('dog')}
-              >
-                <Text style={[styles.tabText, species === 'dog' && styles.tabTextActive]}>🐶 Perros</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.tabButton, species === 'cat' && styles.tabButtonActive]}
-                onPress={() => setSpecies('cat')}
-              >
-                <Text style={[styles.tabText, species === 'cat' && styles.tabTextActive]}>🐱 Gatos</Text>
-              </TouchableOpacity>
+              setPhotoSheetVisible(false);
+            }}
+            activeOpacity={0.75}
+          >
+            <View style={[styles.photoOptionIcon, { backgroundColor: '#FFEBEE' }]}>
+              <Ionicons name="refresh-outline" size={20} color={COLORS.danger} />
             </View>
+            <Text style={[styles.photoOptionText, { color: COLORS.danger }]}>
+              Quitar fotografía actual
+            </Text>
+          </TouchableOpacity>
+        )}
+      </BottomSheet>
 
-            <ScrollView contentContainerStyle={styles.catalogGrid} showsVerticalScrollIndicator={false}>
-              {(species === 'dog' ? DOG_BREEDS : CAT_BREEDS).map((item) => (
-                <TouchableOpacity
-                  key={item.id}
-                  style={[styles.largeBreedCard, selectedBreed?.id === item.id && styles.largeBreedCardActive]}
-                  onPress={() => {
-                    setSelectedBreed(item);
-                    closeCatalog();
-                  }}
-                  activeOpacity={0.85}
-                >
-                  {/* FOTO AGRANDADA DE BORDE A BORDE */}
-                  <Image source={item.image} style={styles.fullCardImage} />
-
-                  {/* NOMBRE SOBREPUESTO ABAJO CON PASTILLA */}
-                  <View style={styles.overlayNameBadge}>
-                    <Text style={styles.overlayNameText}>{item.name}</Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        </Animated.View>
-      )}
-    </View>
+      {/* Cuadrícula de galería para elegir foto real */}
+      <MediaGalleryModal
+        visible={galleryModalVisible}
+        title="Foto de tu compañero"
+        onClose={() => setGalleryModalVisible(false)}
+        onPhotoSelected={(uri) => {
+          setGalleryModalVisible(false);
+          handleSetCustomPhoto(uri);
+        }}
+      />
+    </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background },
-  header: { padding: SPACING.lg, backgroundColor: COLORS.white },
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.white,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    backgroundColor: COLORS.white,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.neutralLight,
+  },
+  headerTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: COLORS.neutralDark,
+  },
+  headerSubtitle: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.neutralMedium,
+    marginTop: 2,
+  },
+  addHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 12,
+    gap: 4,
+  },
+  addHeaderBtnText: {
+    color: COLORS.white,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  scrollContent: {
+    paddingBottom: 110,
+  },
+  petSwitcherRow: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.md,
+    gap: 10,
+  },
+  petChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.white,
+    paddingVertical: 6,
+    paddingLeft: 6,
+    paddingRight: 14,
+    borderRadius: 24,
+    borderWidth: 1.5,
+    borderColor: COLORS.neutralLight,
+    gap: 8,
+  },
+  petChipActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  petChipAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+  },
+  petChipVector: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: COLORS.secondaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  petChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.neutralDark,
+    maxWidth: 110,
+  },
+  petChipTextActive: {
+    color: COLORS.white,
+  },
+  petChipAdd: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.secondaryLight,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 24,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: COLORS.primary,
+    gap: 4,
+  },
+  petChipAddText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
   emptyCard: {
     backgroundColor: COLORS.white,
     margin: SPACING.lg,
-    padding: SPACING.xl,
-    borderRadius: 16,
-    alignItems: 'center',
+    padding: SPACING.lg,
+    borderRadius: 20,
     ...SHADOWS.card,
   },
-  emptySubtext: { textAlign: 'center', color: COLORS.neutralMedium, marginVertical: SPACING.md },
+  credentialPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.secondaryLight,
+    padding: SPACING.md,
+    borderRadius: 14,
+    marginBottom: SPACING.md,
+    gap: 12,
+  },
+  credentialAvatar: {
+    width: 58,
+    height: 58,
+    borderRadius: 16,
+    backgroundColor: COLORS.white,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  credentialTag: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.primary,
+    letterSpacing: 0.8,
+  },
+  credentialTitle: {
+    ...TYPOGRAPHY.h3,
+    color: COLORS.neutralDark,
+    marginTop: 2,
+  },
+  credentialSub: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.neutralMedium,
+    marginTop: 2,
+  },
+  benefitsList: {
+    gap: 10,
+    marginBottom: SPACING.lg,
+  },
+  benefitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  benefitText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.neutralDark,
+    flex: 1,
+  },
   petCard: {
     backgroundColor: COLORS.white,
     margin: SPACING.lg,
     padding: SPACING.lg,
-    borderRadius: 16,
+    borderRadius: 18,
     alignItems: 'center',
     ...SHADOWS.card,
   },
-  avatarContainer: { marginBottom: SPACING.sm },
-  petAvatarImage: {
-    width: 120,
-    height: 120,
-    borderRadius: 16,
-    resizeMode: 'cover',
+  avatarWrapper: {
+    position: 'relative',
+    marginBottom: 8,
   },
-  petName: { ...TYPOGRAPHY.h1, color: COLORS.neutralDark },
-  petDetails: { ...TYPOGRAPHY.caption, color: COLORS.neutralMedium, marginBottom: SPACING.md },
+  petAvatarImage: {
+    width: 126,
+    height: 126,
+    borderRadius: 22,
+    resizeMode: 'cover',
+    backgroundColor: COLORS.secondaryLight,
+  },
+  mixedAvatarBox: {
+    width: 126,
+    height: 126,
+    borderRadius: 22,
+    backgroundColor: COLORS.secondaryLight,
+    borderWidth: 2,
+    borderColor: COLORS.neutralLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  cameraBadge: {
+    position: 'absolute',
+    bottom: -6,
+    right: -6,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.primary,
+    borderWidth: 3,
+    borderColor: COLORS.white,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  tempAvatarHint: {
+    fontSize: 11,
+    color: COLORS.neutralMedium,
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  petName: {
+    ...TYPOGRAPHY.h1,
+    color: COLORS.neutralDark,
+  },
+  petDetails: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.neutralMedium,
+    marginTop: 2,
+    marginBottom: SPACING.md,
+  },
   primaryButton: {
     width: '100%',
     height: 48,
     backgroundColor: COLORS.primary,
     borderRadius: 12,
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  primaryButtonText: { ...TYPOGRAPHY.h3, color: COLORS.white },
+  primaryButtonText: {
+    ...TYPOGRAPHY.h3,
+    color: COLORS.white,
+  },
   secondaryButton: {
     width: '100%',
-    height: 40,
+    height: 42,
     backgroundColor: COLORS.secondaryLight,
     borderRadius: 10,
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  secondaryButtonText: { ...TYPOGRAPHY.body, color: COLORS.neutralDark, fontWeight: '600' },
+  secondaryButtonText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.neutralDark,
+    fontWeight: '600',
+  },
   section: {
     backgroundColor: COLORS.white,
     marginHorizontal: SPACING.lg,
     padding: SPACING.lg,
-    borderRadius: 16,
-    marginBottom: SPACING.xl,
+    borderRadius: 18,
+    marginBottom: SPACING.lg,
     ...SHADOWS.card,
+  },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  sectionTitle: {
+    ...TYPOGRAPHY.h2,
+    color: COLORS.neutralDark,
+  },
+  sectionHelper: {
+    fontSize: 12,
+    color: COLORS.neutralMedium,
+    marginBottom: SPACING.sm,
+    lineHeight: 17,
+  },
+  feedingRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.neutralLight,
+  },
+  feedingLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.neutralDark,
+  },
+  feedingTime: {
+    fontSize: 12,
+    color: COLORS.neutralMedium,
+    marginTop: 1,
+  },
+  vaccineGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: SPACING.xs,
+    marginBottom: 4,
+  },
+  vaccineGroupText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: '700',
+  },
+  emptyVaccineText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.neutralMedium,
+    marginVertical: 4,
   },
   vaccineRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: SPACING.xs,
-  },
-  badge: { paddingHorizontal: SPACING.sm, paddingVertical: 2, borderRadius: 6 },
-  badgeOk: { backgroundColor: '#E8F5E9' },
-  badgePending: { backgroundColor: '#FFEBEE' },
-  textOk: { ...TYPOGRAPHY.caption, color: COLORS.success, fontWeight: '700' },
-  textPending: { ...TYPOGRAPHY.caption, color: COLORS.danger, fontWeight: '700' },
-
-  fullOverlayScreen: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: COLORS.white,
-    paddingTop: 50,
-  },
-  topHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.md,
+    paddingVertical: 9,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.neutralLight,
-    marginBottom: SPACING.md,
   },
-  backBtn: {
-    paddingVertical: SPACING.xs,
-    paddingRight: SPACING.md,
+  vaccineName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.neutralDark,
   },
-  backBtnText: {
-    ...TYPOGRAPHY.h3,
+  vaccineDateMeta: {
+    fontSize: 11,
+    color: COLORS.neutralMedium,
+    marginTop: 2,
+  },
+  vaccineClinicText: {
+    fontSize: 11,
     color: COLORS.primary,
-    fontSize: 18,
+    fontWeight: '600',
+    marginTop: 2,
   },
-  inputLabel: { ...TYPOGRAPHY.caption, color: COLORS.neutralDark, marginTop: SPACING.md, marginBottom: 6 },
-  input: {
-    height: 48,
+  badge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  badgeOk: {
+    backgroundColor: '#E8F5E9',
+  },
+  badgePending: {
+    backgroundColor: '#FFEBEE',
+  },
+  textOk: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.success,
+    fontWeight: '700',
+  },
+  textPending: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.danger,
+    fontWeight: '700',
+  },
+  sheetVaccineTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.neutralDark,
+    marginBottom: 4,
+  },
+  sheetVaccineSub: {
+    fontSize: 12,
+    color: COLORS.neutralMedium,
+    marginBottom: 14,
+    lineHeight: 17,
+  },
+  sheetInputLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.neutralDark,
+    marginBottom: 6,
+  },
+  sheetInput: {
+    height: 44,
     borderWidth: 1,
     borderColor: COLORS.neutralLight,
-    borderRadius: 12,
-    paddingHorizontal: SPACING.md,
+    borderRadius: 10,
+    paddingHorizontal: 12,
     backgroundColor: COLORS.background,
-    ...TYPOGRAPHY.body,
+    fontSize: 14,
+    color: COLORS.neutralDark,
+    marginBottom: 14,
   },
-  selectBreedButton: {
-    height: 50,
-    borderWidth: 1.5,
-    borderColor: COLORS.primary,
+  photoOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 13,
+    gap: 12,
+  },
+  photoOptionIcon: {
+    width: 40,
+    height: 40,
     borderRadius: 12,
     backgroundColor: COLORS.secondaryLight,
     justifyContent: 'center',
-    paddingHorizontal: SPACING.md,
-  },
-  selectBreedText: { ...TYPOGRAPHY.h3, color: COLORS.primary },
-  smallPreviewImage: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    marginRight: 8,
-  },
-  checkRow: { paddingVertical: SPACING.sm },
-  checkText: { ...TYPOGRAPHY.body, color: COLORS.neutralDark },
-  saveFullButton: {
-    height: 52,
-    backgroundColor: COLORS.primary,
-    borderRadius: 14,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: SPACING.xl,
-    marginBottom: SPACING.xxl,
-  },
-  saveFullText: { ...TYPOGRAPHY.h2, color: COLORS.white },
-
-  tabsRow: {
-    flexDirection: 'row',
-    marginBottom: SPACING.md,
-  },
-  tabButton: {
-    flex: 1,
-    height: 44,
-    backgroundColor: COLORS.background,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 10,
-    marginHorizontal: 4,
-  },
-  tabButtonActive: { backgroundColor: COLORS.primary },
-  tabText: { ...TYPOGRAPHY.h3, color: COLORS.neutralDark },
-  tabTextActive: { color: COLORS.white },
-  catalogGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    paddingBottom: SPACING.xxl,
-  },
-  
-  // TARJETA AGRANDADA CON FOTO DE BORDE A BORDE
-  largeBreedCard: {
-    width: CARD_WIDTH,
-    height: 190,
-    borderRadius: 20,
-    marginBottom: SPACING.md,
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: COLORS.background,
-    ...SHADOWS.card,
-  },
-  largeBreedCardActive: {
-    borderWidth: 3,
-    borderColor: COLORS.primary,
-  },
-  fullCardImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover', // La foto se expande completa para llenar la tarjeta
-  },
-  overlayNameBadge: {
-    position: 'absolute',
-    bottom: 8,
-    left: 8,
-    right: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    borderRadius: 12,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
     alignItems: 'center',
   },
-  overlayNameText: {
-    ...TYPOGRAPHY.caption,
+  photoOptionText: {
+    fontSize: 15,
+    fontWeight: '600',
     color: COLORS.neutralDark,
-    fontWeight: '700',
-    textAlign: 'center',
-    fontSize: 12,
   },
 });
