@@ -1,5 +1,5 @@
 // src/screens/AdoptionScreen.tsx
-import React, { useState } from 'react'; // useState maneja filtros, favoritos, mascotas y hojas activas
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -9,40 +9,114 @@ import {
   Alert,
   Linking,
   StatusBar,
-} from 'react-native'; // componentes base de interfaz y Linking para abrir WhatsApp directo
-import { SafeAreaView } from 'react-native-safe-area-context'; // protege márgenes en iPhone y Android
-import { Ionicons } from '@expo/vector-icons'; // iconos vectoriales
-import { AdoptionPetCard, AdoptionPet, PetCategory } from '../components/adoption/AdoptionPetCard'; // tarjeta de catálogo
-import { PublishAdoptionSheet, NewAdoptionPayload } from '../components/adoption/PublishAdoptionSheet'; // formulario modular
-import { PetDetailSheet } from '../components/adoption/PetDetailSheet'; // perfil detallado deslizable
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  collection,
+  onSnapshot,
+  addDoc,
+  deleteDoc,
+  doc,
+  query,
+  orderBy,
+} from 'firebase/firestore';
+import { auth, db } from '../config/firebase';
+import { AdoptionPetCard, AdoptionPet, PetCategory } from '../components/adoption/AdoptionPetCard';
+import { PublishAdoptionSheet, NewAdoptionPayload } from '../components/adoption/PublishAdoptionSheet';
+import { PetDetailSheet } from '../components/adoption/PetDetailSheet';
 
-type FilterOption = 'Todos' | PetCategory | 'Favoritos'; // opciones disponibles en las píldoras superiores
+type FilterOption = 'Todos' | PetCategory | 'Favoritos';
+
+// Extiende AdoptionPet para guardar el UID del creador sin modificar AdoptionPetCard.tsx
+export type AdoptionPetWithOwner = AdoptionPet & {
+  ownerId?: string;
+};
 
 export default function AdoptionScreen() {
-  const [activeFilter, setActiveFilter] = useState<FilterOption>('Todos'); // filtro seleccionado
-  const [favorites, setFavorites] = useState<{ [key: string]: boolean }>({}); // mapa de IDs guardados con corazón
-  const [pets, setPets] = useState<AdoptionPet[]>([]); // catálogo real (listo para Firestore)
-  const [publishSheetVisible, setPublishSheetVisible] = useState(false); // controla el formulario de publicación
-  const [selectedPet, setSelectedPet] = useState<AdoptionPet | null>(null); // mascota abierta en el detalle
+  const currentUserId = auth.currentUser?.uid || '';
 
-  // Invierte el estado de favorito (true/false) para la mascota tocada
+  const [activeFilter, setActiveFilter] = useState<FilterOption>('Todos');
+  const [favorites, setFavorites] = useState<{ [key: string]: boolean }>({});
+  const [pets, setPets] = useState<AdoptionPetWithOwner[]>([]);
+  const [publishSheetVisible, setPublishSheetVisible] = useState(false);
+  const [selectedPet, setSelectedPet] = useState<AdoptionPetWithOwner | null>(null);
+
+  // Carga el catálogo de adopción en tiempo real desde Firestore
+  useEffect(() => {
+    const q = query(collection(db, 'adoptions'), orderBy('createdAt', 'desc'));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list: AdoptionPetWithOwner[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            ownerId: d.ownerId || '',
+            name: d.name || 'Mascota',
+            age: d.age || '',
+            gender: d.gender || 'Macho',
+            category: d.category || 'Cachorros',
+            description: d.description || '',
+            phone: d.phone || '',
+            image: d.image || undefined,
+          };
+        });
+        setPets(list);
+      },
+      (err) => console.warn('Error cargando adopciones:', err)
+    );
+
+    return () => unsub();
+  }, []);
+
+  // Invierte el estado de favorito para la mascota tocada
   const toggleFavorite = (id: string) => {
     setFavorites((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Inserta la nueva mascota recibida desde PublishAdoptionSheet al inicio de la cuadrícula
-  const handlePublishPet = (payload: NewAdoptionPayload) => {
-    const newPet: AdoptionPet = {
-      id: Date.now().toString(),
-      name: payload.name,
-      age: payload.age,
-      gender: payload.gender,
-      category: payload.category,
-      description: payload.description,
-      phone: payload.phone,
-      image: payload.image,
-    };
-    setPets((prev) => [newPet, ...prev]);
+  // Publica la mascota en Firestore guardando el UID del usuario actual como dueño
+  const handlePublishPet = async (payload: NewAdoptionPayload) => {
+    try {
+      await addDoc(collection(db, 'adoptions'), {
+        ownerId: currentUserId,
+        createdAt: Date.now(),
+        name: payload.name,
+        age: payload.age,
+        gender: payload.gender,
+        category: payload.category,
+        description: payload.description,
+        phone: payload.phone,
+        image: payload.image || null,
+      });
+    } catch {
+      Alert.alert('Error', 'No se pudo publicar la mascota en este momento.');
+    }
+  };
+
+  // Solo el usuario dueño de la publicación puede eliminarla
+  const handleDeletePet = (pet: AdoptionPetWithOwner) => {
+    if (!currentUserId || pet.ownerId !== currentUserId) return;
+
+    Alert.alert(
+      'Eliminar publicación',
+      `¿Seguro que deseas retirar a ${pet.name} del Centro de Adopción?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setSelectedPet(null);
+              await deleteDoc(doc(db, 'adoptions', pet.id));
+            } catch {
+              Alert.alert('Error', 'No se pudo eliminar la publicación.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   // Abre WhatsApp directo con un mensaje prellenado para coordinar la adopción
@@ -56,7 +130,7 @@ export default function AdoptionScreen() {
     });
   };
 
-  // Filtra la lista según la categoría activa o los favoritos marcados por el usuario
+  // Filtra la lista según la categoría activa o los favoritos marcados
   const filteredPets = pets.filter((pet) => {
     if (activeFilter === 'Todos') return true;
     if (activeFilter === 'Favoritos') return Boolean(favorites[pet.id]);
@@ -76,10 +150,10 @@ export default function AdoptionScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFF8DF" />
+      <StatusBar barStyle="dark-content" />
 
       <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
-        {/* Encabezado principal con título y el botón único de Publicar */}
+        {/* Encabezado principal con título y botón Publicar */}
         <View style={styles.headerRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Centro de Adopción</Text>
@@ -144,7 +218,7 @@ export default function AdoptionScreen() {
           </Text>
         </View>
 
-        {/* Estado vacío limpio (sin botón duplicado) o cuadrícula de 2 columnas */}
+        {/* Estado vacío o cuadrícula de 2 columnas */}
         {filteredPets.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconCircle}>
@@ -173,27 +247,29 @@ export default function AdoptionScreen() {
                 pet={pet}
                 isFavorite={Boolean(favorites[pet.id])}
                 onToggleFavorite={toggleFavorite}
-                onPressProfile={setSelectedPet}
+                onPressProfile={() => setSelectedPet(pet)}
               />
             ))}
           </View>
         )}
       </ScrollView>
 
-      {/* Formulario modular usando BottomSheet y PhotoPickerField */}
+      {/* Formulario para publicar una mascota en adopción */}
       <PublishAdoptionSheet
         visible={publishSheetVisible}
         onClose={() => setPublishSheetVisible(false)}
         onSubmit={handlePublishPet}
       />
 
-      {/* Perfil completo deslizable con foto grande y contacto directo a WhatsApp */}
+      {/* Perfil detallado con botón de eliminar exclusivo para el dueño */}
       <PetDetailSheet
         pet={selectedPet}
         isFavorite={selectedPet ? Boolean(favorites[selectedPet.id]) : false}
+        isOwner={Boolean(selectedPet && currentUserId && selectedPet.ownerId === currentUserId)}
         onClose={() => setSelectedPet(null)}
         onToggleFavorite={toggleFavorite}
         onContactWhatsApp={handleContactWhatsApp}
+        onDelete={handleDeletePet}
       />
     </SafeAreaView>
   );
@@ -207,7 +283,7 @@ const styles = StyleSheet.create({
   scrollContainer: {
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 110, // deja margen inferior para la isla flotante
+    paddingBottom: 110,
   },
   headerRow: {
     flexDirection: 'row',

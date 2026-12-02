@@ -16,6 +16,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { db } from '../../config/firebase';
 import { BottomSheet } from '../shared/BottomSheet';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -46,35 +48,46 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
   const insets = useSafeAreaInsets();
   const topPadding = Math.max(insets.top, Platform.OS === 'ios' ? 54 : 16);
 
-  // Estados de interacción con esta cuenta: seguir, favoritos, silenciar, restringir y pestaña activa.
   const [isFollowing, setIsFollowing] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isRestricted, setIsRestricted] = useState(false);
   const [activeTab, setActiveTab] = useState<'posts' | 'pets'>('posts');
 
-  // Controladores de los 3 menús: opciones de "Siguiendo ⌄", campanita de notificaciones y 3 puntos.
+  // Datos en tiempo real del usuario visitado desde Firestore (privacidad y mascotas).
+  const [liveIsPetsPrivate, setLiveIsPetsPrivate] = useState<boolean>(false);
+  const [livePets, setLivePets] = useState<any[]>([]);
+
   const [followingSheetOpen, setFollowingSheetOpen] = useState(false);
   const [notifSheetOpen, setNotifSheetOpen] = useState(false);
   const [optionsSheetOpen, setOptionsSheetOpen] = useState(false);
 
-  // Preferencias de notificaciones estilo Instagram para Publicaciones e Historias de este usuario.
   const [notifSection, setNotifSection] = useState<'main' | 'posts' | 'stories'>('main');
   const [postsNotif, setPostsNotif] = useState<NotifyLevel>('Más relevantes');
   const [storiesNotif, setStoriesNotif] = useState<NotifyLevel>('Más relevantes');
 
-  // Animación horizontal para permitir deslizar de izquierda a derecha y regresar a Inicio.
   const slideX = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (visible) {
+    if (visible && user) {
       slideX.setValue(0);
       setActiveTab('posts');
       setNotifSection('main');
+      setLiveIsPetsPrivate(Boolean(user.isPetsPrivate));
+      setLivePets([]);
+
+      const q = query(collection(db, 'users'), where('username', '==', user.username));
+      const unsub = onSnapshot(q, (snap) => {
+        if (!snap.empty) {
+          const data = snap.docs[0].data();
+          setLiveIsPetsPrivate(Boolean(data.isPetsPrivate));
+          setLivePets(Array.isArray(data.pets) ? data.pets : []);
+        }
+      });
+      return () => unsub();
     }
   }, [visible, user?.username]);
 
-  // Gesto de deslizamiento horizontal desde la izquierda para volver a Inicio sin tocar la flecha.
   const swipeBackResponder = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, g) => g.dx > 18 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
@@ -104,9 +117,9 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
   if (!user) return null;
 
   const displayedFollowers = user.followersCount + (isFollowing ? 1 : 0);
+  const displayedPetsCount = livePets.length || user.petsCount;
   const photoPosts = user.posts.filter((p) => Boolean(p.imageUrl));
 
-  // Al tocar el botón principal: si no lo sigues empieza a seguirlo; si ya lo sigues abre el menú de 3 opciones.
   const handleFollowPress = () => {
     if (!isFollowing) {
       setIsFollowing(true);
@@ -115,14 +128,12 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
     }
   };
 
-  // Deja de seguir a la cuenta, quita favoritos y cierra la ventana de opciones.
   const handleUnfollow = () => {
     setIsFollowing(false);
     setIsFavorite(false);
     setFollowingSheetOpen(false);
   };
 
-  // Pide confirmación antes de bloquear a un usuario desde el menú de los 3 puntos.
   const handleBlockUser = () => {
     setOptionsSheetOpen(false);
     Alert.alert(
@@ -147,7 +158,6 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
         style={[styles.screen, { transform: [{ translateX: slideX }] }]}
         {...swipeBackResponder.panHandlers}
       >
-        {/* Barra superior estilo Instagram: flecha de regreso, @usuario, campanita y 3 puntos. */}
         <View style={[styles.topBar, { paddingTop: topPadding }]}>
           <TouchableOpacity onPress={onClose} style={styles.iconBtn} activeOpacity={0.7}>
             <Ionicons name="chevron-back" size={28} color="#3D3425" />
@@ -184,7 +194,6 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
         </View>
 
         <ScrollView style={styles.scrollBody} showsVerticalScrollIndicator={false}>
-          {/* Cabecera con foto circular, nombre, 3 contadores (Publicaciones, Seguidores, Mascotas) y botón Seguir. */}
           <View style={styles.headerCard}>
             <View style={styles.avatarStatsRow}>
               <View style={[styles.avatarRing, user.hasActiveStory && styles.avatarRingActive]}>
@@ -209,14 +218,13 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
                     <Text style={styles.statLabel}>Seguidores</Text>
                   </View>
                   <View style={styles.statItem}>
-                    <Text style={styles.statNumber}>{user.petsCount}</Text>
+                    <Text style={styles.statNumber}>{liveIsPetsPrivate ? '—' : displayedPetsCount}</Text>
                     <Text style={styles.statLabel}>Mascotas</Text>
                   </View>
                 </View>
               </View>
             </View>
 
-            {/* Biografía y ciudad del usuario visitado. */}
             {user.bio.length > 0 && <Text style={styles.bioText}>{user.bio}</Text>}
             {Boolean(user.location) && (
               <View style={styles.locationRow}>
@@ -225,7 +233,6 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
               </View>
             )}
 
-            {/* Botón único ancho de Seguir / Siguiendo ⌄ (sin botón de Mensaje). */}
             <TouchableOpacity
               style={[styles.followBtn, isFollowing && styles.followingBtn]}
               onPress={handleFollowPress}
@@ -238,7 +245,6 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
             </TouchableOpacity>
           </View>
 
-          {/* Selector de pestañas: Publicaciones y Mascotas. */}
           <View style={styles.tabsRow}>
             <TouchableOpacity
               style={[styles.tabBtn, activeTab === 'posts' && styles.tabBtnActive]}
@@ -257,15 +263,19 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
               onPress={() => setActiveTab('pets')}
               activeOpacity={0.75}
             >
-              <Ionicons
-                name={activeTab === 'pets' ? 'paw' : 'paw-outline'}
-                size={22}
-                color={activeTab === 'pets' ? '#3D3425' : '#8C8275'}
-              />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Ionicons
+                  name={activeTab === 'pets' ? 'paw' : 'paw-outline'}
+                  size={22}
+                  color={activeTab === 'pets' ? '#3D3425' : '#8C8275'}
+                />
+                {liveIsPetsPrivate && (
+                  <Ionicons name="lock-closed" size={12} color={activeTab === 'pets' ? '#3D3425' : '#8C8275'} />
+                )}
+              </View>
             </TouchableOpacity>
           </View>
 
-          {/* Contenido de la pestaña activa: cuadrícula de fotos o lista/privacidad de mascotas. */}
           {activeTab === 'posts' ? (
             photoPosts.length === 0 ? (
               <View style={styles.emptyBox}>
@@ -286,24 +296,38 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
                 ))}
               </View>
             )
-          ) : user.isPetsPrivate ? (
+          ) : liveIsPetsPrivate ? (
             <View style={styles.emptyBox}>
               <View style={styles.emptyCircle}>
                 <Ionicons name="lock-closed-outline" size={26} color="#3D3425" />
               </View>
               <Text style={styles.emptyTitle}>Mascotas en privado</Text>
               <Text style={styles.emptySub}>
-                Este usuario puso sus mascotas en privado.
+                Este usuario ocultó sus mascotas.
               </Text>
+            </View>
+          ) : livePets.length > 0 ? (
+            <View style={styles.petsListWrap}>
+              {livePets.map((pet: any) => (
+                <View key={pet.id || pet.name} style={styles.visitedPetCard}>
+                  <View style={styles.visitedPetIcon}>
+                    <Ionicons name="paw" size={22} color="#3D3425" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.visitedPetName}>{pet.name}</Text>
+                    <Text style={styles.visitedPetMeta}>
+                      {pet.species} • {pet.breed} • {pet.age}
+                    </Text>
+                  </View>
+                </View>
+              ))}
             </View>
           ) : (
             <View style={styles.emptyBox}>
               <View style={styles.emptyCircle}>
                 <Ionicons name="paw-outline" size={26} color="#3D3425" />
               </View>
-              <Text style={styles.emptyTitle}>
-                {user.petsCount > 0 ? `${user.petsCount} mascotas registradas` : 'Sin mascotas visibles'}
-              </Text>
+              <Text style={styles.emptyTitle}>Sin mascotas visibles</Text>
               <Text style={styles.emptySub}>
                 Aquí aparecerán los compañeros registrados en la cuenta de @{user.username}.
               </Text>
@@ -311,7 +335,6 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
           )}
         </ScrollView>
 
-        {/* Menú de "Siguiendo ⌄": únicamente Agregar a favoritos, Silenciar y Dejar de seguir. */}
         <BottomSheet
           visible={followingSheetOpen}
           onClose={() => setFollowingSheetOpen(false)}
@@ -359,7 +382,6 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
           </TouchableOpacity>
         </BottomSheet>
 
-        {/* Menú de la campanita: elige Todas, Más relevantes o No para Publicaciones e Historias. */}
         <BottomSheet
           visible={notifSheetOpen}
           onClose={() => setNotifSheetOpen(false)}
@@ -443,7 +465,6 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
           )}
         </BottomSheet>
 
-        {/* Menú de los 3 puntos (...): únicamente Restringir y Bloquear. */}
         <BottomSheet
           visible={optionsSheetOpen}
           onClose={() => setOptionsSheetOpen(false)}
@@ -474,12 +495,10 @@ export const UserProfileModal = ({ visible, user, onClose }: UserProfileModalPro
 };
 
 const styles = StyleSheet.create({
-  // Contenedor de pantalla completa con el fondo crema oficial de PetFind.
   screen: {
     flex: 1,
     backgroundColor: '#FFF8DF',
   },
-  // Barra superior blanca con la flecha de regreso, @usuario, campanita y 3 puntos.
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -510,7 +529,6 @@ const styles = StyleSheet.create({
   scrollBody: {
     flex: 1,
   },
-  // Bloque blanco superior del perfil con foto, contadores y botón Seguir.
   headerCard: {
     backgroundColor: '#FFFFFF',
     paddingHorizontal: 18,
@@ -589,7 +607,6 @@ const styles = StyleSheet.create({
     color: '#6E6252',
     fontWeight: '500',
   },
-  // Botón ancho de Seguir (café oscuro) que cambia a Siguiendo (crema con flechita) al activarlo.
   followBtn: {
     marginTop: 14,
     height: 40,
@@ -613,7 +630,6 @@ const styles = StyleSheet.create({
   followingBtnText: {
     color: '#3D3425',
   },
-  // Pestañas de Publicaciones y Mascotas + cuadrícula de 3 columnas.
   tabsRow: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
@@ -660,6 +676,38 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 19,
   },
+  petsListWrap: {
+    padding: 16,
+    gap: 10,
+  },
+  visitedPetCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E8DFCE',
+    padding: 12,
+    gap: 12,
+  },
+  visitedPetIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#F5EFE0',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  visitedPetName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#3D3425',
+  },
+  visitedPetMeta: {
+    fontSize: 12.5,
+    color: '#6E6252',
+    marginTop: 2,
+  },
   gridContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -674,7 +722,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  // Filas de los menús deslizables (Siguiendo, Campanita y 3 puntos).
   sheetRow: {
     flexDirection: 'row',
     alignItems: 'center',

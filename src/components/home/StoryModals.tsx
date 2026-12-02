@@ -14,6 +14,7 @@ import {
   Platform,
   Pressable,
   Keyboard,
+  Alert,
 } from 'react-native'; // componentes nativos y gestos táctiles
 import { useSafeAreaInsets } from 'react-native-safe-area-context'; // protege la Isla Dinámica en iOS
 import { Ionicons } from '@expo/vector-icons'; // iconos vectoriales
@@ -32,6 +33,7 @@ export interface OverlayTransform {
 // Estructura de datos de una historia publicada
 export interface StoryItem {
   id: string;
+  uid?: string; // identificador del usuario dueño de la historia (para permiso individual de borrado)
   userName: string;
   imageUri: string;
   createdAt: number; // marca de tiempo para caducar automáticamente a las 24 horas
@@ -40,7 +42,7 @@ export interface StoryItem {
   overlayEmoji?: string;
   overlayFeeling?: string;
   emojiTransform?: OverlayTransform;
-  viewed: boolean; // false = aro fosforescente, true = aro gris al final
+  viewed: boolean; // false = aro activo, true = aro gris al final
   liked: boolean; // true = corazón vectorial relleno en gris
   isOwn?: boolean;
 }
@@ -185,7 +187,7 @@ interface StoryEditorModalProps {
   }) => void;
 }
 
-// Editor de historia: texto flotante sin recuadro negro (transparente), emojis en 2 columnas y zoom/rotación con 2 pulgares
+// Editor de historia: texto flotante sin recuadro negro, emojis en 2 columnas y zoom/rotación con 2 pulgares
 export const StoryEditorModal = ({ visible, imageUri, onClose, onShare }: StoryEditorModalProps) => {
   const insets = useSafeAreaInsets();
   const topPadding = Math.max(insets.top, Platform.OS === 'ios' ? 54 : 16);
@@ -343,7 +345,7 @@ export const StoryEditorModal = ({ visible, imageUri, onClose, onShare }: StoryE
   return (
     <Modal visible={visible} animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <View style={[styles.fullScreen, { paddingTop: topPadding, paddingBottom: bottomPadding }]}>
-        {/* Barra superior: al escribir muestra "Listo" a la derecha estilo Instagram */}
+        {/* Barra superior: al escribir muestra "Listo" a la derecha */}
         {isTypingText ? (
           <View style={styles.topBar}>
             <View style={{ width: 40 }} />
@@ -372,7 +374,7 @@ export const StoryEditorModal = ({ visible, imageUri, onClose, onShare }: StoryE
             )}
           </Pressable>
 
-          {/* Escritura completamente transparente (sin cuadro negro) directamente sobre la foto */}
+          {/* Escritura completamente transparente directamente sobre la foto */}
           {isTypingText && (
             <View style={styles.igTextOverlay} pointerEvents="box-none">
               <View style={styles.igTextSafeHalf}>
@@ -429,7 +431,7 @@ export const StoryEditorModal = ({ visible, imageUri, onClose, onShare }: StoryE
             </DraggableItem>
           )}
 
-          {/* Botón flotante de basura para eliminar tocando o arrastrando */}
+          {/* Botón flotante de basura para eliminar texto o emoji en edición */}
           {!isTypingText && (activeTarget !== null || isDragging) && (
             <TouchableOpacity
               style={[styles.trashCircleBtn, isOverTrash && styles.trashCircleBtnActive]}
@@ -526,16 +528,18 @@ export const StoryEditorModal = ({ visible, imageUri, onClose, onShare }: StoryE
 interface StoryViewerModalProps {
   stories: StoryItem[];
   currentIndex: number | null;
+  currentUid: string; // UID del usuario autenticado para validar quién puede borrar la historia
   onChangeIndex: (nextIndex: number | null) => void;
   onMarkViewed: (storyId: string) => void;
   onToggleLike: (story: StoryItem) => void;
   onDeleteOwn: (storyId: string) => void;
 }
 
-// Visor de historias: 6 segundos por historia, avance automático y corazón vectorial gris
+// Visor manual de historias: sin avance automático, toque a la derecha/izquierda y deslizar hacia abajo para cerrar
 export const StoryViewerModal = ({
   stories,
   currentIndex,
+  currentUid,
   onChangeIndex,
   onMarkViewed,
   onToggleLike,
@@ -545,9 +549,30 @@ export const StoryViewerModal = ({
   const topPadding = Math.max(insets.top, Platform.OS === 'ios' ? 54 : 16);
   const bottomPadding = Math.max(insets.bottom, 16);
 
-  const progress = useRef(new Animated.Value(0)).current;
+  // Valor animado para acompañar el gesto de deslizar hacia abajo al cerrar
+  const translateY = useRef(new Animated.Value(0)).current;
   const currentStory = currentIndex !== null ? stories[currentIndex] : null;
 
+  // Marca como vista la historia actual al abrirla o cambiar de índice
+  useEffect(() => {
+    translateY.setValue(0);
+    if (currentStory && !currentStory.viewed) {
+      onMarkViewed(currentStory.id);
+    }
+  }, [currentIndex, currentStory?.id]);
+
+  // Cierra el visor manualmente
+  const handleClose = () => {
+    if (currentStory) onMarkViewed(currentStory.id);
+    translateY.setValue(0);
+    onChangeIndex(null);
+  };
+
+  // Referencia actualizada para que el PanResponder siempre ejecute el cierre actual
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
+  // Avanza a la siguiente historia con un toque a la derecha (o cierra si es la última)
   const goToNext = () => {
     if (currentIndex === null || !currentStory) return;
     onMarkViewed(currentStory.id);
@@ -555,88 +580,118 @@ export const StoryViewerModal = ({
     if (currentIndex + 1 < stories.length) {
       onChangeIndex(currentIndex + 1);
     } else {
-      onChangeIndex(null);
+      handleClose();
     }
   };
 
+  // Retrocede a la historia anterior con un toque a la izquierda (o cierra si es la primera)
   const goToPrev = () => {
     if (currentIndex === null) return;
     if (currentIndex > 0) {
       onChangeIndex(currentIndex - 1);
     } else {
-      progress.setValue(0);
+      handleClose();
     }
   };
 
-  const handleClose = () => {
-    if (currentStory) onMarkViewed(currentStory.id);
-    onChangeIndex(null);
+  // Gesto de deslizar hacia abajo sobre el visor para cerrar la historia
+  const swipeDownResponder = useRef(
+    PanResponder.create({
+      // Solo toma el gesto si el usuario arrastra verticalmente hacia abajo (sin bloquear los toques a los lados)
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        gesture.dy > 14 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onPanResponderMove: (_, gesture) => {
+        if (gesture.dy > 0) {
+          translateY.setValue(gesture.dy);
+        }
+      },
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dy > 80 || gesture.vy > 0.6) {
+          handleCloseRef.current();
+        } else {
+          // Si no bajó lo suficiente, regresa suavemente a su lugar
+          Animated.spring(translateY, {
+            toValue: 0,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(translateY, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+      },
+    })
+  ).current;
+
+  // Solo el dueño de esta historia (mismo UID) puede ver el botón de eliminar
+  const isOwner = Boolean(
+    currentStory && (currentStory.uid ? currentStory.uid === currentUid : currentStory.isOwn)
+  );
+
+  // Confirma antes de eliminar la historia propia
+  const handleConfirmDelete = () => {
+    if (!currentStory || !isOwner) return;
+    Alert.alert('Eliminar historia', '¿Seguro que deseas eliminar tu historia?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Eliminar',
+        style: 'destructive',
+        onPress: () => {
+          onDeleteOwn(currentStory.id);
+          onChangeIndex(null);
+        },
+      },
+    ]);
   };
-
-  useEffect(() => {
-    if (currentIndex === null || !currentStory) {
-      progress.setValue(0);
-      return;
-    }
-
-    progress.setValue(0);
-    const anim = Animated.timing(progress, {
-      toValue: 1,
-      duration: 6000,
-      useNativeDriver: false,
-    });
-
-    anim.start(({ finished }) => {
-      if (finished) goToNext();
-    });
-
-    return () => anim.stop();
-  }, [currentIndex, currentStory?.id]);
-
-  const progressWidth = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0%', '100%'],
-  });
 
   return (
     <Modal visible={currentStory !== null} animationType="fade" statusBarTranslucent onRequestClose={handleClose}>
-      <View style={[styles.fullScreen, { paddingTop: topPadding, paddingBottom: bottomPadding }]}>
+      <Animated.View
+        {...swipeDownResponder.panHandlers}
+        style={[
+          styles.fullScreen,
+          { paddingTop: topPadding, paddingBottom: bottomPadding, transform: [{ translateY }] },
+        ]}
+      >
         {currentStory && (
           <>
+            {/* Indicadores estáticos de posición (sin barra automática) */}
             <View style={styles.progressRow}>
               {stories.map((item, idx) => (
                 <View key={item.id} style={styles.progressTrack}>
-                  {idx < (currentIndex ?? 0) && <View style={[styles.progressFill, { width: '100%' }]} />}
-                  {idx === currentIndex && (
-                    <Animated.View style={[styles.progressFill, { width: progressWidth }]} />
+                  {idx <= (currentIndex ?? 0) && (
+                    <View style={[styles.progressFill, { width: '100%' }]} />
                   )}
                 </View>
               ))}
             </View>
 
+            {/* Encabezado con nombre del autor, botón de basura (solo dueño) y botón cerrar */}
             <View style={styles.topBar}>
               <Text style={styles.topTitle}>{currentStory.userName}</Text>
               <View style={styles.viewerActions}>
-                {Boolean(currentStory.isOwn) && (
+                {isOwner && (
                   <TouchableOpacity
-                    onPress={() => {
-                      onDeleteOwn(currentStory.id);
-                      onChangeIndex(null);
-                    }}
+                    onPress={handleConfirmDelete}
                     style={styles.circleTopBtn}
+                    activeOpacity={0.75}
                   >
                     <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
                   </TouchableOpacity>
                 )}
-                <TouchableOpacity onPress={handleClose} style={styles.circleTopBtn}>
+                <TouchableOpacity onPress={handleClose} style={styles.circleTopBtn} activeOpacity={0.75}>
                   <Ionicons name="close" size={24} color="#FFFFFF" />
                 </TouchableOpacity>
               </View>
             </View>
 
+            {/* Lienzo de la foto con zonas táctiles a izquierda y derecha */}
             <View style={styles.canvas}>
               <Image source={{ uri: currentStory.imageUri }} style={styles.fullImage} resizeMode="cover" />
 
+              {/* Zonas invisibles: toque izquierdo retrocede/cierra, toque derecho avanza/cierra */}
               <View style={styles.tapZones}>
                 <Pressable style={styles.tapLeft} onPress={goToPrev} />
                 <Pressable style={styles.tapRight} onPress={goToNext} />
@@ -686,8 +741,11 @@ export const StoryViewerModal = ({
               )}
             </View>
 
+            {/* Barra inferior con indicaciones claras y botón de Me gusta */}
             <View style={styles.viewerBottomBar}>
-              <Text style={styles.viewerHint}>Toca a los lados para avanzar o retroceder</Text>
+              <Text style={styles.viewerHint}>
+                Toca a los lados para navegar • Desliza abajo para cerrar
+              </Text>
               <TouchableOpacity
                 style={styles.likeStoryBtn}
                 onPress={() => onToggleLike(currentStory)}
@@ -702,7 +760,7 @@ export const StoryViewerModal = ({
             </View>
           </>
         )}
-      </View>
+      </Animated.View>
     </Modal>
   );
 };
@@ -770,17 +828,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   fullImage: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     width: '100%',
     height: '100%',
   },
   igTextOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'transparent', // 100% transparente para que no aparezca ningún bloque negro sobre la foto
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'transparent',
   },
   igTextSafeHalf: {
     width: '100%',
-    height: '52%', // mantiene el texto en la mitad superior, siempre arriba del teclado
+    height: '52%',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 22,
@@ -789,11 +855,11 @@ const styles = StyleSheet.create({
   igTextInput: {
     width: '100%',
     color: '#FFFFFF',
-    backgroundColor: 'transparent', // sin fondo negro detrás de las letras
+    backgroundColor: 'transparent',
     fontSize: 32,
     fontWeight: '700',
     textAlign: 'center',
-    textShadowColor: 'rgba(0, 0, 0, 0.85)', // sombra sutil para que el texto se lea bien sobre fotos claras
+    textShadowColor: 'rgba(0, 0, 0, 0.85)',
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 6,
   },
@@ -807,7 +873,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderStyle: 'dashed',
     borderColor: 'rgba(255, 255, 255, 0.85)',
-    backgroundColor: 'transparent', // sin cuadro oscuro al seleccionar el texto
+    backgroundColor: 'transparent',
   },
   canvasText: {
     color: '#FFFFFF',
@@ -979,8 +1045,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tapZones: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     flexDirection: 'row',
+    zIndex: 5,
   },
   tapLeft: {
     flex: 1,
@@ -994,10 +1065,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 18,
     paddingTop: 12,
+    gap: 10,
   },
   viewerHint: {
-    color: 'rgba(255, 255, 255, 0.55)',
-    fontSize: 12,
+    flex: 1,
+    color: 'rgba(255, 255, 255, 0.6)',
+    fontSize: 11.5,
   },
   likeStoryBtn: {
     width: 46,

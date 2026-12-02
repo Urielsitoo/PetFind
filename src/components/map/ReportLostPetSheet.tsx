@@ -9,13 +9,12 @@ import {
   StyleSheet,
   Alert,
 } from 'react-native';
-import MapView, { Marker, Circle, PROVIDER_DEFAULT } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
 import { BottomSheet } from '../shared/BottomSheet';
 import { PhotoPickerField } from '../shared/PhotoPickerField';
+import { OsmMapView } from '../shared/OsmMapView';
 import { LostPetReport } from './LostPetCard';
 
-// Catálogos de razas que cambian automáticamente según si el usuario elige Perro o Gato.
 const DOG_BREEDS = [
   'Mestizo',
   'Chihuahua',
@@ -73,7 +72,6 @@ export const ReportLostPetSheet = ({
   onClose,
   onSubmit,
 }: ReportLostPetSheetProps) => {
-  // Este estado alterna entre el formulario y el mapa dentro de la misma ventana para no encimar modales.
   const [step, setStep] = useState<'form' | 'mapPicker'>('form');
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [petName, setPetName] = useState('');
@@ -86,7 +84,6 @@ export const ReportLostPetSheet = ({
   const [pickedCoords, setPickedCoords] = useState<Coordinates | null>(null);
   const [draftCoords, setDraftCoords] = useState<Coordinates>(userCoords);
 
-  // Cuando se abre el modal, si viene un reporte para editar precarga sus datos; si es nuevo, limpia todo.
   useEffect(() => {
     if (!visible) return;
     setStep('form');
@@ -130,7 +127,6 @@ export const ReportLostPetSheet = ({
     setStep('form');
   };
 
-  // Valida que no falten nombre, zona ni teléfono, limpia el número para WhatsApp y envía los datos a MapScreen.
   const handlePublish = () => {
     if (!petName.trim() || !zone.trim() || !phone.trim()) {
       Alert.alert(
@@ -174,7 +170,6 @@ export const ReportLostPetSheet = ({
     >
       {step === 'form' ? (
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {/* Componente reutilizable para tomar foto o elegir de la galería. */}
           <PhotoPickerField
             imageUri={imageUri}
             onImageSelected={setImageUri}
@@ -244,7 +239,6 @@ export const ReportLostPetSheet = ({
             onChangeText={setZone}
           />
 
-          {/* Este botón cambia al paso del mapa para marcar la calle exacta donde se perdió la mascota. */}
           <TouchableOpacity
             style={[styles.mapPickerTrigger, Boolean(pickedCoords) && styles.mapPickerTriggerDone]}
             onPress={handleOpenMapPicker}
@@ -303,43 +297,34 @@ export const ReportLostPetSheet = ({
           </TouchableOpacity>
         </ScrollView>
       ) : (
-        /* Vista del mapa interactivo: el usuario toca cualquier punto o arrastra el pin rojo y confirma. */
         <View>
           <Text style={styles.pickerHelper}>
             Toca cualquier punto del mapa o arrastra el marcador rojo al lugar donde se vio por última vez.
           </Text>
 
           <View style={styles.pickerMapBox}>
-            <MapView
-              provider={PROVIDER_DEFAULT}
-              style={StyleSheet.absoluteFill}
-              initialRegion={{
-                latitude: draftCoords.latitude,
-                longitude: draftCoords.longitude,
-                latitudeDelta: 0.007,
-                longitudeDelta: 0.007,
+            <OsmMapView
+              center={draftCoords}
+              zoom={16}
+              circle={{
+                latitude: userCoords.latitude,
+                longitude: userCoords.longitude,
+                radius: 200,
               }}
-              onPress={(e) => setDraftCoords(e.nativeEvent.coordinate)}
-            >
-              <Circle
-                center={userCoords}
-                radius={200}
-                strokeWidth={1.5}
-                strokeColor="rgba(37, 99, 235, 0.55)"
-                fillColor="rgba(37, 99, 235, 0.1)"
-              />
-
-              <Marker
-                coordinate={draftCoords}
-                draggable
-                onDragEnd={(e) => setDraftCoords(e.nativeEvent.coordinate)}
-                title="Último lugar visto"
-              >
-                <View style={styles.pinMarkerOuter}>
-                  <Ionicons name="paw" size={18} color="#FFFFFF" />
-                </View>
-              </Marker>
-            </MapView>
+              markers={[
+                {
+                  id: 'draft-pin',
+                  latitude: draftCoords.latitude,
+                  longitude: draftCoords.longitude,
+                  title: 'Último lugar visto',
+                  color: '#E53935',
+                  draggable: true,
+                },
+              ]}
+              onMapPress={setDraftCoords}
+              onMarkerDragEnd={setDraftCoords}
+              style={StyleSheet.absoluteFill}
+            />
           </View>
 
           <View style={styles.pickerActionsRow}>
@@ -367,7 +352,6 @@ export const ReportLostPetSheet = ({
 };
 
 const styles = StyleSheet.create({
-  // Estilos de las etiquetas y cajas de texto del formulario.
   inputLabel: {
     fontSize: 13,
     fontWeight: '600',
@@ -385,7 +369,6 @@ const styles = StyleSheet.create({
     color: '#3D3425',
     marginBottom: 12,
   },
-  // Fila de botones para elegir entre Perro y Gato.
   speciesRow: {
     flexDirection: 'row',
     gap: 10,
@@ -413,7 +396,6 @@ const styles = StyleSheet.create({
   speciesOptionTextActive: {
     color: '#FFF8DF',
   },
-  // Píldoras horizontales para elegir la raza.
   breedsRow: {
     gap: 8,
     paddingBottom: 12,
@@ -438,7 +420,6 @@ const styles = StyleSheet.create({
   breedChipTextActive: {
     color: '#FFF8DF',
   },
-  // Botón para abrir el selector de mapa; cambia a verde cuando el usuario ya confirmó un punto.
   mapPickerTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -491,7 +472,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: 'bold',
   },
-  // Contenedor del mapa selector y sus botones de Volver / Confirmar punto.
   pickerHelper: {
     fontSize: 13,
     color: '#6E6252',
@@ -505,16 +485,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E8DFCE',
     marginBottom: 14,
-  },
-  pinMarkerOuter: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#E53935',
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   pickerActionsRow: {
     flexDirection: 'row',

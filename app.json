@@ -25,6 +25,11 @@
         "backgroundColor": "#FFF8DF",
         "foregroundImage": "./assets/logo.jpeg"
       },
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyA3UC7q_GIbqF9dB720NtIqkACWLy5UGTo"
+        }
+      },
       "predictiveBackGestureEnabled": false
     },
     "web": {

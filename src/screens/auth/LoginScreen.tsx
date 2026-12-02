@@ -39,9 +39,8 @@ WebBrowser.maybeCompleteAuthSession();
 // =========================================================================
 const GOOGLE_WEB_CLIENT_ID =
   '776360590405-it7ioqqihhoe5bgks32uoqrohg2na7ed.apps.googleusercontent.com';
-// Si creas un Client ID tipo Android en Google Cloud Console, pégalo aquí:
 const GOOGLE_ANDROID_CLIENT_ID =
-  '776360590405-it7ioqqihhoe5bgks32uoqrohg2na7ed.apps.googleusercontent.com';
+  '776360590405-tl3ub121k5t821diev2kmiij97maojm9.apps.googleusercontent.com';
 const FACEBOOK_APP_ID = '1909788990044884';
 const GITHUB_CLIENT_ID = 'Ov23liKcgaOxgEa7qjRe';
 const GITHUB_CLIENT_SECRET = '0c84d7bb9c7da430a925056b36f9ec40e5250737';

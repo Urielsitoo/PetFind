@@ -54,7 +54,7 @@ export const PetRegistrationModal = ({
   const [petName, setPetName] = useState('');
   const [species, setSpecies] = useState<'dog' | 'cat'>('dog');
   const [selectedBreed, setSelectedBreed] = useState<BreedItem | null>(null);
-  const [petAge, setPetAge] = useState('');
+  const [petAge, setPetAge] = useState(''); // almacena únicamente los dígitos de la edad (ej. "2")
   const [appliedVaccineIds, setAppliedVaccineIds] = useState<string[]>([]);
 
   // Precarga los campos si se está editando una mascota o los limpia si es una mascota nueva
@@ -71,7 +71,9 @@ export const PetRegistrationModal = ({
         image: editingPet.image,
         isMixed: editingPet.isMixed,
       });
-      setPetAge(editingPet.age);
+      // Extrae solo los números de la edad guardada (ej. "2 años" -> "2")
+      const onlyDigits = String(editingPet.age || '').replace(/[^0-9]/g, '');
+      setPetAge(onlyDigits);
       setAppliedVaccineIds(editingPet.appliedVaccines.map((v) => v.id));
     } else {
       setPetName('');
@@ -98,6 +100,12 @@ export const PetRegistrationModal = ({
     );
   };
 
+  // Filtra el texto ingresado en Edad para aceptar únicamente dígitos numéricos
+  const handleAgeChange = (text: string) => {
+    const cleanDigits = text.replace(/[^0-9]/g, '');
+    setPetAge(cleanDigits);
+  };
+
   const handleBack = () => {
     if (step === 'catalog') {
       setStep('form');
@@ -113,6 +121,13 @@ export const PetRegistrationModal = ({
       Alert.alert('Datos incompletos', 'Ingresa el nombre de tu mascota y selecciona su raza.');
       return;
     }
+
+    // Formatea automáticamente el número ingresado a "1 año" o "X años"
+    const numericAge = parseInt(petAge, 10);
+    const formattedAge =
+      !isNaN(numericAge) && numericAge > 0
+        ? `${numericAge} ${numericAge === 1 ? 'año' : 'años'}`
+        : '1 año';
 
     const appliedRecords = currentVaccines
       .filter((v) => appliedVaccineIds.includes(v.id))
@@ -132,7 +147,7 @@ export const PetRegistrationModal = ({
       image: selectedBreed.image,
       isMixed: selectedBreed.isMixed,
       customPhotoUri: editingPet?.customPhotoUri,
-      age: petAge.trim() || '1 año',
+      age: formattedAge,
       appliedVaccines: appliedRecords,
       pendingVaccines: pendingList,
       feedingSchedule:
@@ -227,14 +242,24 @@ export const PetRegistrationModal = ({
                 )}
               </TouchableOpacity>
 
+              {/* Campo numérico de edad con sufijo automático "año" / "años" */}
               <Text style={styles.inputLabel}>Edad</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Ej. 2 años o 6 meses"
-                placeholderTextColor={COLORS.neutralMedium}
-                value={petAge}
-                onChangeText={setPetAge}
-              />
+              <View style={styles.ageInputContainer}>
+                <TextInput
+                  style={styles.ageInput}
+                  placeholder="Ej. 2"
+                  placeholderTextColor={COLORS.neutralMedium}
+                  value={petAge}
+                  onChangeText={handleAgeChange}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                />
+                <View style={styles.ageUnitBadge}>
+                  <Text style={styles.ageUnitText}>
+                    {petAge === '1' ? 'año' : 'años'}
+                  </Text>
+                </View>
+              </View>
 
               {/* Esquema de vacunas dinámico según la especie elegida */}
               <Text style={styles.inputLabel}>
@@ -414,6 +439,35 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
     ...TYPOGRAPHY.body,
     color: COLORS.neutralDark,
+  },
+  // Contenedor del campo numérico de edad con etiqueta automática a la derecha
+  ageInputContainer: {
+    height: 48,
+    borderWidth: 1,
+    borderColor: COLORS.neutralLight,
+    borderRadius: 12,
+    paddingLeft: SPACING.md,
+    paddingRight: 8,
+    backgroundColor: COLORS.background,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  ageInput: {
+    flex: 1,
+    height: '100%',
+    ...TYPOGRAPHY.body,
+    color: COLORS.neutralDark,
+  },
+  ageUnitBadge: {
+    backgroundColor: COLORS.secondaryLight,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  ageUnitText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.primary,
   },
   selectBreedButton: {
     minHeight: 56,

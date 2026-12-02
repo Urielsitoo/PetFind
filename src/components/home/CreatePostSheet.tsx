@@ -17,26 +17,24 @@ import {
   Animated,
   PanResponder,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context'; // protege márgenes del notch y barra inferior
-import { Ionicons } from '@expo/vector-icons'; // iconos vectoriales
-import MapView, { Marker, PROVIDER_DEFAULT } from 'react-native-maps'; // mapa interactivo y pin movible
-import * as Location from 'expo-location'; // acceso al GPS y traducción de coordenadas a texto
-import { pickImageNative } from '../shared/PhotoPickerField'; // abre cámara o galería nativa
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
+import { pickImageNative } from '../shared/PhotoPickerField';
+import { OsmMapView } from '../shared/OsmMapView';
 
-// Plantilla de cada lugar que aparece en el buscador o en la vista previa del mapa.
 interface LocationOption {
-  id: string; // identificador único del lugar
-  name: string; // nombre principal (ciudad, parque o calle)
-  subtitle?: string; // estado, colonia o referencia corta
-  latitude: number; // coordenada latitud
-  longitude: number; // coordenada longitud
-  distanceKm?: number; // distancia en km desde el usuario
+  id: string;
+  name: string;
+  subtitle?: string;
+  latitude: number;
+  longitude: number;
+  distanceKm?: number;
 }
 
-// Datos que recibe este modal desde HomeScreen y lo que regresa al publicar.
 interface CreatePostSheetProps {
-  visible: boolean; // controla si el modal está abierto
-  onClose: () => void; // función para cerrar el modal
+  visible: boolean;
+  onClose: () => void;
   onPublish: (data: {
     caption: string;
     imageUri: string | null;
@@ -46,55 +44,49 @@ interface CreatePostSheetProps {
   }) => void;
 }
 
-// Fórmula de Haversine: calcula la distancia real en kilómetros entre dos puntos GPS.
 const calcDistanceKm = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
-  const toRad = (deg: number) => (deg * Math.PI) / 180; // pasa grados a radianes
-  const dLat = toRad(lat2 - lat1); // diferencia de latitud
-  const dLon = toRad(lon2 - lon1); // diferencia de longitud
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)); // 6371 km es el radio de la Tierra
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 };
 
 export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheetProps) => {
-  const insets = useSafeAreaInsets(); // lee el espacio seguro arriba y abajo del teléfono
-  const topPadding = Math.max(insets.top, Platform.OS === 'ios' ? 54 : 16); // margen superior para Isla Dinámica
-  const bottomPadding = Math.max(insets.bottom, 16); // margen inferior para la barra de gestos
+  const insets = useSafeAreaInsets();
+  const topPadding = Math.max(insets.top, Platform.OS === 'ios' ? 54 : 16);
+  const bottomPadding = Math.max(insets.bottom, 16);
 
-  // Controla qué vista se muestra: editor ('compose'), lista de lugares ('locations') o mapa grande ('fullMap').
   const [step, setStep] = useState<'compose' | 'locations' | 'fullMap'>('compose');
-  const [imageUri, setImageUri] = useState<string | null>(null); // ruta de la foto elegida
-  const [caption, setCaption] = useState(''); // texto de la descripción
-  const [selectedLocation, setSelectedLocation] = useState<LocationOption | null>(null); // ubicación confirmada
-  const [discardVisible, setDiscardVisible] = useState(false); // muestra aviso al salir con cambios
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [caption, setCaption] = useState('');
+  const [selectedLocation, setSelectedLocation] = useState<LocationOption | null>(null);
+  const [discardVisible, setDiscardVisible] = useState(false);
 
-  // Estados del GPS, buscador de ciudades y tarjeta de vista previa del mapa.
   const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
-  const [locationQuery, setLocationQuery] = useState(''); // texto escrito en el buscador
-  const [nearbyPlaces, setNearbyPlaces] = useState<LocationOption[]>([]); // lugares cerca del usuario
-  const [searchResults, setSearchResults] = useState<LocationOption[]>([]); // resultados de búsqueda en vivo
-  const [loadingLocation, setLoadingLocation] = useState(false); // prende el indicador de carga
-  const [previewPlace, setPreviewPlace] = useState<LocationOption | null>(null); // lugar abierto en vista previa
+  const [locationQuery, setLocationQuery] = useState('');
+  const [nearbyPlaces, setNearbyPlaces] = useState<LocationOption[]>([]);
+  const [searchResults, setSearchResults] = useState<LocationOption[]>([]);
+  const [loadingLocation, setLoadingLocation] = useState(false);
+  const [previewPlace, setPreviewPlace] = useState<LocationOption | null>(null);
 
-  const previewPanY = useRef(new Animated.Value(0)).current; // posición vertical al deslizar la vista previa
+  const previewPanY = useRef(new Animated.Value(0)).current;
 
-  // Cierra la tarjeta de vista previa y regresa su posición vertical a cero.
   const closePreviewCard = () => {
     setPreviewPlace(null);
     previewPanY.setValue(0);
   };
 
-  // Gesto táctil para deslizar hacia abajo la tarjeta "Vista previa del mapa" y cerrarla.
   const previewPanResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => true, // detecta el toque inicial
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 4, // solo se activa si arrastra hacia abajo
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) => g.dy > 4,
       onPanResponderMove: (_, g) => {
-        if (g.dy > 0) previewPanY.setValue(g.dy); // mueve la tarjeta siguiendo el dedo
+        if (g.dy > 0) previewPanY.setValue(g.dy);
       },
       onPanResponderRelease: (_, g) => {
-        // Si bajó más de 80px o lo soltó rápido, cierra la tarjeta; si no, rebota arriba.
         if (g.dy > 80 || g.vy > 0.5) {
           Animated.timing(previewPanY, {
             toValue: 450,
@@ -113,7 +105,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
     })
   ).current;
 
-  // Cada vez que se abre el modal, reinicia al paso 1 (editor) y cierra avisos viejos.
   useEffect(() => {
     if (visible) {
       setStep('compose');
@@ -122,27 +113,25 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
     }
   }, [visible]);
 
-  // Buscador en tiempo real usando OpenStreetMap (espera 450ms tras escribir para no saturar peticiones).
   useEffect(() => {
     const query = locationQuery.trim();
     if (step !== 'locations' || query.length < 2) {
-      setSearchResults([]); // si borró el texto, limpia los resultados
+      setSearchResults([]);
       return;
     }
 
-    let active = true; // evita actualizar estados si el usuario ya cerró la vista
+    let active = true;
     const timer = setTimeout(async () => {
       setLoadingLocation(true);
       try {
         const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=7&accept-language=es&q=${encodeURIComponent(query)}`;
         const response = await fetch(url, {
-          headers: { 'User-Agent': 'PetFindApp/1.0' }, // cabecera requerida por Nominatim
+          headers: { 'User-Agent': 'PetFindApp/1.0' },
         });
         const data = await response.json();
 
         if (!active) return;
 
-        // Convierte cada resultado de la API a nuestra plantilla LocationOption con distancia en km.
         if (Array.isArray(data) && data.length > 0) {
           const parsed: LocationOption[] = data.map((item: any, idx: number) => {
             const lat = parseFloat(item.lat);
@@ -152,8 +141,8 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
               .map((s: string) => s.trim())
               .filter(Boolean);
 
-            const mainName = item.name || parts[0] || query; // título del lugar
-            const subAddress = parts.slice(1, 4).join(', '); // ciudad, estado y país
+            const mainName = item.name || parts[0] || query;
+            const subAddress = parts.slice(1, 4).join(', ');
 
             return {
               id: `osm-${item.place_id || idx}`,
@@ -168,7 +157,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
           });
           setSearchResults(parsed);
         } else {
-          // Respaldo con el geocodificador nativo del teléfono si Nominatim no trajo resultados.
           const geo = await Location.geocodeAsync(query);
           if (active && geo.length > 0) {
             setSearchResults([
@@ -188,7 +176,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
           }
         }
       } catch {
-        // Si falla la conexión web, intenta buscar localmente con Expo Location.
         try {
           const geo = await Location.geocodeAsync(query);
           if (active && geo.length > 0) {
@@ -212,13 +199,12 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
 
     return () => {
       active = false;
-      clearTimeout(timer); // cancela el temporizador anterior si sigue escribiendo
+      clearTimeout(timer);
     };
   }, [locationQuery, step, userCoords]);
 
-  // Borra todo el borrador y cierra la pantalla de nueva publicación.
   const resetAndClose = () => {
-    Keyboard.dismiss(); // esconde el teclado
+    Keyboard.dismiss();
     setImageUri(null);
     setCaption('');
     setSelectedLocation(null);
@@ -230,19 +216,17 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
     onClose();
   };
 
-  // Decide qué hacer al presionar la flecha atrás según el paso donde esté el usuario.
   const handleBackPress = () => {
     if (step === 'fullMap') {
-      setStep('locations'); // del mapa grande regresa a la lista
+      setStep('locations');
       return;
     }
     if (step === 'locations') {
       closePreviewCard();
-      setStep('compose'); // de la lista regresa al editor
+      setStep('compose');
       return;
     }
 
-    // Si ya hay foto, texto o ubicación, pregunta antes de salir para no perder cambios.
     if (imageUri || caption.trim().length > 0 || selectedLocation) {
       Keyboard.dismiss();
       setDiscardVisible(true);
@@ -251,13 +235,11 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
     }
   };
 
-  // Abre cámara o galería en proporción 4:3 para evitar recortes raros.
   const handlePickPhoto = async (source: 'gallery' | 'camera') => {
     const uri = await pickImageNative(source, [4, 3]);
     if (uri) setImageUri(uri);
   };
 
-  // Pide permiso de GPS y detecta tu ciudad y calle actual para mostrarlas en "Cerca de ti".
   const handleOpenLocations = async () => {
     Keyboard.dismiss();
     setStep('locations');
@@ -265,19 +247,18 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
     setLoadingLocation(true);
 
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync(); // pide permiso GPS
+      const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
         setLoadingLocation(false);
         return;
       }
 
       const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced, // lectura rápida y precisa
+        accuracy: Location.Accuracy.Balanced,
       });
       const { latitude, longitude } = pos.coords;
       setUserCoords({ latitude, longitude });
 
-      // Convierte latitud y longitud en nombre de ciudad y calle.
       const geo = await Location.reverseGeocodeAsync({ latitude, longitude });
       if (geo.length > 0) {
         const g = geo[0];
@@ -308,13 +289,12 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
         setNearbyPlaces(detected);
       }
     } catch {
-      // Si falla el GPS, el buscador de arriba sigue funcionando normal.
+      // El buscador sigue disponible aunque falle el GPS.
     } finally {
       setLoadingLocation(false);
     }
   };
 
-  // Actualiza las coordenadas del pin cuando el usuario toca otra calle o arrastra la foto en el mapa.
   const handleAdjustPreviewPin = async (coords: { latitude: number; longitude: number }) => {
     setPreviewPlace((prev) =>
       prev
@@ -327,7 +307,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
         : null
     );
 
-    // Intenta leer la dirección exacta del nuevo punto donde se movió el pin.
     try {
       const geo = await Location.reverseGeocodeAsync(coords);
       if (geo.length > 0) {
@@ -338,11 +317,10 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
         }
       }
     } catch {
-      // Mantiene las nuevas coordenadas aunque no resuelva la calle.
+      // Mantiene las coordenadas aunque no resuelva la calle.
     }
   };
 
-  // Confirma la ubicación seleccionada y vuelve al editor principal.
   const handleConfirmLocation = () => {
     if (!previewPlace) return;
     setSelectedLocation(previewPlace);
@@ -350,7 +328,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
     setStep('compose');
   };
 
-  // Valida que exista foto o texto y envía la publicación completa a HomeScreen.
   const handlePublish = () => {
     if (!caption.trim() && !imageUri) {
       Alert.alert('Publicación vacía', 'Agrega una foto o escribe una descripción antes de compartir.');
@@ -361,58 +338,50 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
       caption: caption.trim(),
       imageUri,
       location: selectedLocation ? selectedLocation.name : '',
-      latitude: selectedLocation?.latitude, // latitud para el mapa propio del post
-      longitude: selectedLocation?.longitude, // longitud para el mapa propio del post
+      latitude: selectedLocation?.latitude,
+      longitude: selectedLocation?.longitude,
     });
     resetAndClose();
   };
 
-  // Si escribió 2 o más letras muestra resultados de búsqueda; si no, muestra los cercanos.
   const isSearching = locationQuery.trim().length >= 2;
   const visibleList = isSearching ? searchResults : nearbyPlaces;
 
   return (
     <Modal
-      visible={visible} // controla visibilidad del modal completo
-      animationType="slide" // sube desde abajo
-      statusBarTranslucent // cubre también la barra de estado
-      onRequestClose={handleBackPress} // soporta botón físico atrás en Android
+      visible={visible}
+      animationType="slide"
+      statusBarTranslucent
+      onRequestClose={handleBackPress}
     >
       <View style={[styles.screen, step !== 'fullMap' && { paddingTop: topPadding }]}>
         {step === 'compose' && (
-          /* PASO 1: Editor principal de nueva publicación. */
           <KeyboardAvoidingView
             style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined} // empuja la vista al abrir teclado en iOS
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           >
-            {/* Barra superior con botón de regreso y título centrado. */}
             <View style={styles.topBar}>
               <TouchableOpacity
-                style={styles.circleBackBtn} // botón circular blanco
-                onPress={handleBackPress} // dispara validación de descartar
+                style={styles.circleBackBtn}
+                onPress={handleBackPress}
                 activeOpacity={0.75}
               >
                 <Ionicons name="chevron-back" size={24} color="#3D3425" />
               </TouchableOpacity>
               <Text style={styles.topBarTitle}>Nueva publicación</Text>
-              {/* Espacio vacío de 40px para mantener el título centrado. */}
               <View style={{ width: 40 }} />
             </View>
 
-            {/* Contenido desplazable: foto, descripción y ubicación. */}
             <ScrollView
               style={styles.composeScroll}
               contentContainerStyle={{ paddingBottom: 30 }}
               showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled" // permite tocar botones aunque el teclado esté abierto
+              keyboardShouldPersistTaps="handled"
             >
-              {/* Escenario de foto: si ya eligió muestra vista previa 4:3; si no, botones de Galería/Cámara. */}
               <View style={styles.photoStage}>
                 {Boolean(imageUri) ? (
                   <View style={styles.photoPreviewCard}>
-                    {/* Imagen seleccionada cubriendo el recuadro sin deformarse. */}
                     <Image source={{ uri: imageUri! }} style={styles.photoPreviewImg} resizeMode="cover" />
-                    {/* Botón inferior izquierdo para cambiar la foto desde galería. */}
                     <TouchableOpacity
                       style={styles.changePhotoPill}
                       onPress={() => handlePickPhoto('gallery')}
@@ -421,7 +390,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                       <Ionicons name="images-outline" size={14} color="#FFFFFF" />
                       <Text style={styles.changePhotoText}>Cambiar</Text>
                     </TouchableOpacity>
-                    {/* Botón X superior derecho para quitar la foto actual. */}
                     <TouchableOpacity
                       style={styles.removePhotoBtn}
                       onPress={() => setImageUri(null)}
@@ -432,15 +400,13 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                   </View>
                 ) : (
                   <View style={styles.emptyPhotoBox}>
-                    {/* Círculo decorativo con huella cuando todavía no hay foto. */}
                     <View style={styles.emptyPhotoIconCircle}>
                       <Ionicons name="paw-outline" size={30} color="#8C7A5B" />
                     </View>
                     <Text style={styles.emptyPhotoTitle}>Agrega una foto de tu mascota</Text>
-                    {/* Fila con los botones de Galería (oscuro) y Cámara (crema). */}
                     <View style={styles.photoPillsRow}>
                       <TouchableOpacity
-                        style={styles.photoSourceBtn} // botón principal Galería
+                        style={styles.photoSourceBtn}
                         onPress={() => handlePickPhoto('gallery')}
                         activeOpacity={0.85}
                       >
@@ -449,7 +415,7 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                       </TouchableOpacity>
 
                       <TouchableOpacity
-                        style={styles.photoSourceBtnSecondary} // botón secundario Cámara
+                        style={styles.photoSourceBtnSecondary}
                         onPress={() => handlePickPhoto('camera')}
                         activeOpacity={0.85}
                       >
@@ -461,36 +427,30 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                 )}
               </View>
 
-              {/* Campo multilínea abierto para escribir la descripción de la publicación. */}
               <TextInput
                 style={styles.captionInput}
                 placeholder="Agrega una descripción..."
                 placeholderTextColor="#9A8E7D"
-                multiline // permite escribir varios renglones
+                multiline
                 value={caption}
-                onChangeText={setCaption} // guarda cada letra en el estado caption
+                onChangeText={setCaption}
               />
 
-              {/* Línea delgada que separa la descripción de la opción de ubicación. */}
               <View style={styles.divider} />
 
-              {/* Fila interactiva para abrir el buscador de ubicaciones o ver la ciudad elegida. */}
               <TouchableOpacity
-                style={styles.optionRow} // alinea icono, texto y flecha/X en fila
-                onPress={handleOpenLocations} // pasa al paso 2 y lee el GPS
+                style={styles.optionRow}
+                onPress={handleOpenLocations}
                 activeOpacity={0.75}
               >
-                {/* Círculo izquierdo con el icono de pin de ubicación. */}
                 <View style={styles.optionIconWrap}>
                   <Ionicons name="location-outline" size={22} color="#3D3425" />
                 </View>
 
-                {/* Columna central: muestra el nombre del lugar o el texto "Agregar ubicación". */}
                 <View style={{ flex: 1 }}>
                   <Text style={styles.optionTitle}>
                     {selectedLocation ? selectedLocation.name : 'Agregar ubicación'}
                   </Text>
-                  {/* Si la ubicación tiene subtítulo (colonia/calle), lo muestra abajo en 1 línea. */}
                   {Boolean(selectedLocation?.subtitle) && (
                     <Text style={styles.optionSub} numberOfLines={1}>
                       {selectedLocation?.subtitle}
@@ -498,11 +458,10 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                   )}
                 </View>
 
-                {/* Si ya hay ubicación muestra la X para quitarla; si no, muestra la flecha >. */}
                 {selectedLocation ? (
                   <TouchableOpacity
-                    onPress={() => setSelectedLocation(null)} // borra la ubicación elegida
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} // agranda área táctil
+                    onPress={() => setSelectedLocation(null)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                     activeOpacity={0.7}
                   >
                     <Ionicons name="close" size={20} color="#8C8275" />
@@ -512,46 +471,41 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                 )}
               </TouchableOpacity>
 
-              {/* Texto informativo pequeño debajo de la fila de ubicación. */}
               <Text style={styles.locationFootnote}>
                 Las personas con las que compartes este contenido pueden ver la ubicación que etiquetas y visualizarla en el mapa.
               </Text>
             </ScrollView>
 
-            {/* Pie fijo inferior con el botón principal "Compartir". */}
             <View style={[styles.bottomFooter, { paddingBottom: bottomPadding }]}>
               <TouchableOpacity
-                style={styles.shareButton} // botón ancho café oscuro
-                onPress={handlePublish} // valida y envía la publicación
+                style={styles.shareButton}
+                onPress={handlePublish}
                 activeOpacity={0.85}
               >
                 <Text style={styles.shareButtonText}>Compartir</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Ventana emergente de confirmación si intenta salir teniendo foto o texto sin guardar. */}
             {discardVisible && (
               <View style={styles.discardOverlay}>
-                {/* Fondo oscurecido: tocar afuera cierra el aviso y regresa al editor. */}
                 <TouchableOpacity
                   style={StyleSheet.absoluteFill}
                   activeOpacity={1}
                   onPress={() => setDiscardVisible(false)}
                 />
-                {/* Tarjeta inferior con los botones Descartar y Cancelar. */}
                 <View style={[styles.discardSheet, { paddingBottom: bottomPadding + 6 }]}>
                   <Text style={styles.discardMessage}>
                     Si sales ahora, se descartarán los cambios de tu publicación.
                   </Text>
                   <TouchableOpacity
-                    style={styles.discardDangerBtn} // botón rojo suave para borrar borrador
+                    style={styles.discardDangerBtn}
                     onPress={resetAndClose}
                     activeOpacity={0.8}
                   >
                     <Text style={styles.discardDangerText}>Descartar</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={styles.discardCancelBtn} // botón crema para seguir editando
+                    style={styles.discardCancelBtn}
                     onPress={() => setDiscardVisible(false)}
                     activeOpacity={0.8}
                   >
@@ -564,15 +518,13 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
         )}
 
         {step === 'locations' && (
-          /* PASO 2: Buscador de ciudades/lugares y tarjeta deslizable "Vista previa del mapa". */
           <View style={{ flex: 1 }}>
-            {/* Barra superior: botón GPS a la izquierda, título al centro y X para volver a la derecha. */}
             <View style={styles.topBar}>
               <TouchableOpacity
                 style={styles.circleBackBtn}
                 onPress={() => {
-                  setLocationQuery(''); // limpia búsqueda
-                  handleOpenLocations(); // vuelve a leer tu GPS actual
+                  setLocationQuery('');
+                  handleOpenLocations();
                 }}
                 activeOpacity={0.75}
               >
@@ -583,7 +535,7 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                 style={styles.circleBackBtn}
                 onPress={() => {
                   closePreviewCard();
-                  setStep('compose'); // regresa al editor sin guardar cambios
+                  setStep('compose');
                 }}
                 activeOpacity={0.75}
               >
@@ -591,7 +543,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
               </TouchableOpacity>
             </View>
 
-            {/* Encabezado explicativo corto arriba del buscador. */}
             <View style={styles.locIntro}>
               <Text style={styles.locIntroTitle}>Elige una ubicación para etiquetar</Text>
               <Text style={styles.locIntroSub}>
@@ -599,7 +550,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
               </Text>
             </View>
 
-            {/* Caja de búsqueda en tiempo real con lupa, spinner de carga y botón X para limpiar. */}
             <View style={styles.locSearchBox}>
               <Ionicons name="search-outline" size={18} color="#8C8275" />
               <TextInput
@@ -607,11 +557,11 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                 placeholder="Buscar ciudad, colonia o lugar..."
                 placeholderTextColor="#9A8E7D"
                 value={locationQuery}
-                onChangeText={setLocationQuery} // activa el buscador en vivo
+                onChangeText={setLocationQuery}
                 returnKeyType="search"
               />
               {loadingLocation ? (
-                <ActivityIndicator size="small" color="#3D3425" /> // gira mientras busca
+                <ActivityIndicator size="small" color="#3D3425" />
               ) : locationQuery.length > 0 ? (
                 <TouchableOpacity onPress={() => setLocationQuery('')} activeOpacity={0.7}>
                   <Ionicons name="close-circle" size={18} color="#A09382" />
@@ -619,20 +569,17 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
               ) : null}
             </View>
 
-            {/* Lista desplazable: muestra "Cerca de ti" o "Resultados de búsqueda". */}
             <ScrollView
               style={{ flex: 1 }}
               contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 40 }}
               keyboardShouldPersistTaps="handled"
             >
-              {/* Etiqueta de sección encima de los resultados. */}
               {visibleList.length > 0 && (
                 <Text style={styles.listSectionLabel}>
                   {isSearching ? 'Resultados de búsqueda' : 'Cerca de ti'}
                 </Text>
               )}
 
-              {/* Aviso vacío cuando no hubo coincidencias o aún no se escribe nada. */}
               {!loadingLocation && visibleList.length === 0 && (
                 <View style={styles.emptySearchBox}>
                   <Ionicons name="map-outline" size={28} color="#A09382" />
@@ -644,9 +591,7 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                 </View>
               )}
 
-              {/* Dibuja cada fila de lugar con una única palomita activa a la derecha. */}
               {visibleList.map((place) => {
-                // Solo permite una palomita: prioriza el lugar en vista previa o el ya confirmado.
                 const isSelected = previewPlace
                   ? previewPlace.id === place.id
                   : selectedLocation?.name === place.name;
@@ -656,17 +601,15 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                     key={place.id}
                     style={styles.placeRow}
                     onPress={() => {
-                      Keyboard.dismiss(); // baja el teclado para ver bien el mapa
+                      Keyboard.dismiss();
                       previewPanY.setValue(0);
-                      setPreviewPlace(place); // abre la vista previa del mapa
+                      setPreviewPlace(place);
                     }}
                     activeOpacity={0.75}
                   >
-                    {/* Icono circular de ubicación a la izquierda. */}
                     <View style={styles.placePinCircle}>
                       <Ionicons name="location-outline" size={18} color="#3D3425" />
                     </View>
-                    {/* Nombre principal del lugar y su subtítulo o distancia. */}
                     <View style={{ flex: 1 }}>
                       <Text style={styles.placeName} numberOfLines={1}>
                         {place.name}
@@ -681,13 +624,11 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                             : 'Toca para ver en el mapa'}
                       </Text>
                     </View>
-                    {/* Distancia en km a la derecha cuando el lugar no está seleccionado. */}
                     {place.distanceKm !== undefined && place.distanceKm > 0 && !isSelected && (
                       <Text style={styles.placeKmBadge}>
                         {place.distanceKm < 1 ? '<1 km' : `${Math.round(place.distanceKm)} km`}
                       </Text>
                     )}
-                    {/* Palomita café oscura solo en el lugar seleccionado. */}
                     {isSelected && (
                       <Ionicons name="checkmark-circle" size={22} color="#3D3425" />
                     )}
@@ -696,10 +637,8 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
               })}
             </ScrollView>
 
-            {/* Tarjeta inferior "Vista previa del mapa" deslizable hacia abajo y con botón de expandir. */}
             {previewPlace && (
               <View style={styles.previewOverlay}>
-                {/* Fondo semitransparente: tocar afuera cierra la vista previa. */}
                 <TouchableOpacity
                   style={StyleSheet.absoluteFill}
                   activeOpacity={1}
@@ -711,7 +650,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                     { paddingBottom: bottomPadding + 6, transform: [{ translateY: previewPanY }] },
                   ]}
                 >
-                  {/* Zona superior arrastrable hacia abajo (barrita gris + título + nombre del lugar). */}
                   <View {...previewPanResponder.panHandlers}>
                     <View style={styles.previewHandle} />
 
@@ -731,48 +669,33 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                     </Text>
                   </View>
 
-                  {/* Recuadro del mapa interactivo con pin movible y botón expandir en la esquina derecha. */}
                   <View style={styles.previewMapBox}>
-                    <MapView
-                      key={`mini-${previewPlace.id}`} // recentra al cambiar de lugar
-                      provider={PROVIDER_DEFAULT}
-                      style={{ flex: 1 }}
-                      initialRegion={{
+                    <OsmMapView
+                      center={{
                         latitude: previewPlace.latitude,
                         longitude: previewPlace.longitude,
-                        latitudeDelta: 0.015,
-                        longitudeDelta: 0.015,
                       }}
-                      onPress={(e) => handleAdjustPreviewPin(e.nativeEvent.coordinate)} // mueve el pin al tocar
-                    >
-                      <Marker
-                        coordinate={{
+                      zoom={15}
+                      markers={[
+                        {
+                          id: 'preview-pin',
                           latitude: previewPlace.latitude,
                           longitude: previewPlace.longitude,
-                        }}
-                        draggable // permite arrastrar la foto con el dedo
-                        onDragEnd={(e) => handleAdjustPreviewPin(e.nativeEvent.coordinate)}
-                      >
-                        {/* Miniatura cuadrada de la foto (o huella si no hay foto) como pin. */}
-                        <View style={styles.mapThumbPin}>
-                          {Boolean(imageUri) ? (
-                            <Image source={{ uri: imageUri! }} style={styles.mapThumbImg} resizeMode="cover" />
-                          ) : (
-                            <View style={styles.mapThumbFallback}>
-                              <Ionicons name="paw" size={20} color="#FFF8DF" />
-                            </View>
-                          )}
-                        </View>
-                      </Marker>
-                    </MapView>
+                          title: previewPlace.name,
+                          color: '#3D3425',
+                          draggable: true,
+                        },
+                      ]}
+                      onMapPress={handleAdjustPreviewPin}
+                      onMarkerDragEnd={handleAdjustPreviewPin}
+                      style={{ flex: 1 }}
+                    />
 
-                    {/* Etiqueta flotante inferior izquierda recordando que se puede mover el pin. */}
                     <View style={styles.dragHintPill} pointerEvents="none">
                       <Ionicons name="move-outline" size={12} color="#3D3425" />
                       <Text style={styles.dragHintText}>Toca o arrastra el pin</Text>
                     </View>
 
-                    {/* Botón inferior derecho para pasar al paso 3 (mapa a pantalla completa). */}
                     <TouchableOpacity
                       style={styles.expandMapBtn}
                       onPress={() => setStep('fullMap')}
@@ -782,7 +705,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
                     </TouchableOpacity>
                   </View>
 
-                  {/* Botón principal "Agregar" para confirmar esta ubicación. */}
                   <TouchableOpacity
                     style={styles.shareButton}
                     onPress={handleConfirmLocation}
@@ -797,45 +719,32 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
         )}
 
         {step === 'fullMap' && previewPlace && (
-          /* PASO 3: Mapa independiente a pantalla completa para mover el pin con comodidad. */
           <View style={styles.fullMapScreen}>
-            <MapView
-              key={`full-${previewPlace.id}`} // centra en el punto actual
-              provider={PROVIDER_DEFAULT}
-              style={{ flex: 1 }} // ocupa el 100% de la pantalla
-              initialRegion={{
+            <OsmMapView
+              center={{
                 latitude: previewPlace.latitude,
                 longitude: previewPlace.longitude,
-                latitudeDelta: 0.012,
-                longitudeDelta: 0.012,
               }}
-              onPress={(e) => handleAdjustPreviewPin(e.nativeEvent.coordinate)} // mueve el pin al tocar
-            >
-              <Marker
-                coordinate={{
+              zoom={15}
+              markers={[
+                {
+                  id: 'full-preview-pin',
                   latitude: previewPlace.latitude,
                   longitude: previewPlace.longitude,
-                }}
-                draggable // permite arrastrar el pin en pantalla grande
-                onDragEnd={(e) => handleAdjustPreviewPin(e.nativeEvent.coordinate)}
-              >
-                <View style={styles.mapThumbPin}>
-                  {Boolean(imageUri) ? (
-                    <Image source={{ uri: imageUri! }} style={styles.mapThumbImg} resizeMode="cover" />
-                  ) : (
-                    <View style={styles.mapThumbFallback}>
-                      <Ionicons name="paw" size={20} color="#FFF8DF" />
-                    </View>
-                  )}
-                </View>
-              </Marker>
-            </MapView>
+                  title: previewPlace.name,
+                  color: '#3D3425',
+                  draggable: true,
+                },
+              ]}
+              onMapPress={handleAdjustPreviewPin}
+              onMarkerDragEnd={handleAdjustPreviewPin}
+              style={{ flex: 1 }}
+            />
 
-            {/* Barra flotante superior: flecha para volver al mapa chico y cápsula con el nombre del lugar. */}
             <View style={[styles.fullMapTopBar, { top: topPadding }]}>
               <TouchableOpacity
                 style={styles.fullMapCircleBtn}
-                onPress={() => setStep('locations')} // regresa a la lista con la vista previa
+                onPress={() => setStep('locations')}
                 activeOpacity={0.85}
               >
                 <Ionicons name="chevron-back" size={24} color="#3D3425" />
@@ -851,7 +760,6 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
               <View style={{ width: 44 }} />
             </View>
 
-            {/* Botón flotante inferior "Agregar" directo desde el mapa grande. */}
             <View style={[styles.fullMapBottomBar, { bottom: bottomPadding + 6 }]}>
               <TouchableOpacity
                 style={styles.shareButton}
@@ -869,13 +777,12 @@ export const CreatePostSheet = ({ visible, onClose, onPublish }: CreatePostSheet
 };
 
 const styles = StyleSheet.create({
-  // Contenedor principal en crema oficial y barra superior con botón circular.
   screen: {
     flex: 1,
-    backgroundColor: '#FFF8DF', // fondo crema PetFind
+    backgroundColor: '#FFF8DF',
   },
   topBar: {
-    flexDirection: 'row', // alinea flecha, título y espacio derecho
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
@@ -884,7 +791,7 @@ const styles = StyleSheet.create({
   circleBackBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20, // círculo perfecto
+    borderRadius: 20,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E8DFCE',
@@ -900,7 +807,6 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: 18,
   },
-  // Escenario central que mantiene la foto en proporción 4:3 para evitar recortes.
   photoStage: {
     alignItems: 'center',
     marginTop: 6,
@@ -908,9 +814,9 @@ const styles = StyleSheet.create({
   },
   photoPreviewCard: {
     width: '86%',
-    aspectRatio: 4 / 3, // misma proporción que la cámara
+    aspectRatio: 4 / 3,
     borderRadius: 18,
-    overflow: 'hidden', // recorta la imagen a las esquinas redondeadas
+    overflow: 'hidden',
     backgroundColor: '#E8DFCE',
     position: 'relative',
     shadowColor: '#3D3425',
@@ -923,7 +829,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  // Botones flotantes sobre la foto (Cambiar y X de quitar).
   changePhotoPill: {
     position: 'absolute',
     bottom: 10,
@@ -931,7 +836,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(61, 52, 37, 0.82)', // café translúcido legible sobre cualquier foto
+    backgroundColor: 'rgba(61, 52, 37, 0.82)',
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 16,
@@ -952,7 +857,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  // Caja blanca que aparece cuando aún no se elige fotografía.
   emptyPhotoBox: {
     width: '100%',
     backgroundColor: '#FFFFFF',
@@ -979,7 +883,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   photoPillsRow: {
-    flexDirection: 'row', // pone Galería y Cámara lado a lado
+    flexDirection: 'row',
     gap: 10,
     width: '100%',
   },
@@ -987,7 +891,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#3D3425', // café oscuro principal
+    backgroundColor: '#3D3425',
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
@@ -1002,7 +906,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#F5EFE0', // crema secundario
+    backgroundColor: '#F5EFE0',
     borderWidth: 1,
     borderColor: '#E8DFCE',
     flexDirection: 'row',
@@ -1015,12 +919,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
-  // Campo de descripción, divisor y fila tocable de ubicación.
   captionInput: {
     minHeight: 82,
     fontSize: 15,
     color: '#3D3425',
-    textAlignVertical: 'top', // alinea el cursor arriba en Android
+    textAlignVertical: 'top',
     paddingVertical: 6,
   },
   divider: {
@@ -1060,7 +963,6 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     marginTop: 4,
   },
-  // Pie fijo inferior y botón café oscuro ("Compartir" / "Agregar").
   bottomFooter: {
     paddingHorizontal: 18,
     paddingTop: 10,
@@ -1080,9 +982,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
-  // Tarjeta de confirmación para descartar cambios al salir.
   discardOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
     backgroundColor: 'rgba(0, 0, 0, 0.35)',
     justifyContent: 'flex-end',
   },
@@ -1104,7 +1005,7 @@ const styles = StyleSheet.create({
   discardDangerBtn: {
     height: 48,
     borderRadius: 12,
-    backgroundColor: '#FFEBEE', // rojo suave de alerta
+    backgroundColor: '#FFEBEE',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1125,7 +1026,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
-  // Estilos del buscador de ubicaciones y lista de lugares.
   locIntro: {
     paddingHorizontal: 24,
     alignItems: 'center',
@@ -1167,7 +1067,7 @@ const styles = StyleSheet.create({
     color: '#8C8275',
     marginBottom: 6,
     marginTop: 2,
-    textTransform: 'uppercase', // muestra "CERCA DE TI" en mayúsculas
+    textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
   emptySearchBox: {
@@ -1215,9 +1115,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#8C7A5B',
   },
-  // Tarjeta deslizable "Vista previa del mapa", botón de expandir y pin con foto.
   previewOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
     backgroundColor: 'rgba(0, 0, 0, 0.35)',
     justifyContent: 'flex-end',
   },
@@ -1228,7 +1127,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 10,
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: -5 }, // sombra hacia arriba para contraste
+    shadowOffset: { width: 0, height: -5 },
     shadowOpacity: 0.14,
     shadowRadius: 12,
     elevation: 14,
@@ -1237,7 +1136,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#E0D7C6', // rayita gris para arrastrar hacia abajo
+    backgroundColor: '#E0D7C6',
     alignSelf: 'center',
     marginBottom: 12,
   },
@@ -1272,7 +1171,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   previewMapBox: {
-    height: 230, // altura compacta de la vista previa
+    height: 230,
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
@@ -1300,7 +1199,7 @@ const styles = StyleSheet.create({
   expandMapBtn: {
     position: 'absolute',
     bottom: 10,
-    right: 10, // esquina inferior derecha del mapa chico
+    right: 10,
     width: 38,
     height: 38,
     borderRadius: 12,
@@ -1310,31 +1209,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E8DFCE',
   },
-  mapThumbPin: {
-    width: 52,
-    height: 52,
-    borderRadius: 14,
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
-    backgroundColor: '#3D3425',
-    overflow: 'hidden',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 6,
-  },
-  mapThumbImg: {
-    width: '100%',
-    height: '100%',
-  },
-  mapThumbFallback: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#3D3425',
-  },
-  // Vista completa del mapa expandido (paso 3) con controles flotantes arriba y abajo.
   fullMapScreen: {
     flex: 1,
     backgroundColor: '#E8DFCE',

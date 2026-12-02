@@ -1,5 +1,5 @@
 // src/screens/MapScreen.tsx
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -7,7 +7,6 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
-  Image,
   Modal,
   Alert,
   Linking,
@@ -15,21 +14,28 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import MapView, { Marker, Circle, PROVIDER_DEFAULT, Region } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  collection,
+  onSnapshot,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  query,
+  orderBy,
+} from 'firebase/firestore';
+import { auth, db } from '../config/firebase';
 import { BottomSheet } from '../components/shared/BottomSheet';
+import { OsmMapView, OsmMarker } from '../components/shared/OsmMapView';
 import { LostPetCard, LostPetReport, getDistanceKm } from '../components/map/LostPetCard';
 import { ReportLostPetSheet, NewLostPetPayload } from '../components/map/ReportLostPetSheet';
 
-// Reglas principales: perímetro de 200 metros, máximo 5 días en "Recientes" y 24 horas antes de borrar un "Encontrado".
 const NEARBY_RADIUS_METERS = 200;
 const NEARBY_RADIUS_KM = NEARBY_RADIUS_METERS / 1000;
 const RECENT_MAX_MS = 5 * 24 * 60 * 60 * 1000;
 const FOUND_TTL_MS = 24 * 60 * 60 * 1000;
-
-// ID temporal del usuario en sesión; al conectar Firebase se cambia por el UID real de Google/Auth.
-const CURRENT_USER_ID = 'local-user-1';
 
 const DEFAULT_COORDS = {
   latitude: 26.314,
@@ -38,8 +44,7 @@ const DEFAULT_COORDS = {
 
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
-  const miniMapRef = useRef<MapView | null>(null);
-  const fullMapRef = useRef<MapView | null>(null);
+  const currentUserId = auth.currentUser?.uid || 'local-user-1';
 
   const [activeFilter, setActiveFilter] = useState<'Todos' | 'Perros' | 'Gatos' | 'Recientes'>('Todos');
   const [searchQuery, setSearchQuery] = useState('');
@@ -51,9 +56,42 @@ export default function MapScreen() {
   const [mapExpanded, setMapExpanded] = useState(false);
 
   const [userCoords, setUserCoords] = useState(DEFAULT_COORDS);
-  const [hasLocationPermission, setHasLocationPermission] = useState(false);
+  const [mapCenter, setMapCenter] = useState(DEFAULT_COORDS);
 
-  // Al entrar a la pantalla pide permiso de GPS y mueve el mapa automáticamente hacia la ubicación del usuario.
+  // Carga los reportes de mascotas perdidas en tiempo real desde Firestore.
+  useEffect(() => {
+    const q = query(collection(db, 'lost_pets'), orderBy('createdAt', 'desc'));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list: LostPetReport[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            ownerId: d.ownerId || '',
+            createdAt: typeof d.createdAt === 'number' ? d.createdAt : Date.now(),
+            status: d.status === 'found' ? 'found' : 'lost',
+            foundAt: d.foundAt || undefined,
+            petName: d.petName || 'Mascota',
+            species: d.species || 'Perros',
+            breed: d.breed || '',
+            details: d.details || '',
+            zone: d.zone || '',
+            phone: d.phone || '',
+            imageUrl: d.imageUrl || undefined,
+            timeAgo: d.timeAgo || 'Reciente',
+            latitude: typeof d.latitude === 'number' ? d.latitude : DEFAULT_COORDS.latitude,
+            longitude: typeof d.longitude === 'number' ? d.longitude : DEFAULT_COORDS.longitude,
+          };
+        });
+        setReports(list);
+      },
+      (err) => console.warn('Error cargando reportes:', err)
+    );
+    return () => unsub();
+  }, []);
+
+  // Pide permiso de GPS y centra el mapa en la ubicación del usuario.
   useEffect(() => {
     let active = true;
 
@@ -61,8 +99,6 @@ export default function MapScreen() {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') return;
-
-        if (active) setHasLocationPermission(true);
 
         const position = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
@@ -74,18 +110,10 @@ export default function MapScreen() {
             longitude: position.coords.longitude,
           };
           setUserCoords(nextCoords);
-
-          miniMapRef.current?.animateToRegion(
-            {
-              ...nextCoords,
-              latitudeDelta: 0.007,
-              longitudeDelta: 0.007,
-            },
-            600
-          );
+          setMapCenter(nextCoords);
         }
       } catch {
-        // Si no hay GPS disponible mantiene las coordenadas por defecto.
+        // Mantiene las coordenadas por defecto si no hay GPS.
       }
     };
 
@@ -95,7 +123,7 @@ export default function MapScreen() {
     };
   }, []);
 
-  // Revisa cada minuto si algún reporte marcado como "Encontrado" ya cumplió 24 horas para eliminarlo solo.
+  // Limpia reportes marcados como "Encontrado" tras 24 horas.
   useEffect(() => {
     const cleanExpiredFound = () => {
       const now = Date.now();
@@ -108,36 +136,12 @@ export default function MapScreen() {
     return () => clearInterval(interval);
   }, []);
 
-  const initialRegion: Region = {
-    latitude: userCoords.latitude,
-    longitude: userCoords.longitude,
-    latitudeDelta: 0.007,
-    longitudeDelta: 0.007,
+  const handleCenterOnUser = () => {
+    setMapCenter({ ...userCoords });
   };
 
-  const handleCenterOnUser = (expanded: boolean) => {
-    const targetRef = expanded ? fullMapRef.current : miniMapRef.current;
-    targetRef?.animateToRegion(
-      {
-        latitude: userCoords.latitude,
-        longitude: userCoords.longitude,
-        latitudeDelta: 0.007,
-        longitudeDelta: 0.007,
-      },
-      450
-    );
-  };
-
-  const handleFocusPetOnMap = (report: LostPetReport) => {
-    miniMapRef.current?.animateToRegion(
-      {
-        latitude: report.latitude,
-        longitude: report.longitude,
-        latitudeDelta: 0.006,
-        longitudeDelta: 0.006,
-      },
-      450
-    );
+  const handleFocusPetOnMap = (report: { latitude: number; longitude: number }) => {
+    setMapCenter({ latitude: report.latitude, longitude: report.longitude });
   };
 
   const handleOpenCreateReport = () => {
@@ -145,55 +149,49 @@ export default function MapScreen() {
     setReportSheetVisible(true);
   };
 
-  // Esta función guarda un reporte nuevo o actualiza uno existente si el usuario entró desde "Editar".
-  const handleSubmitReport = (payload: NewLostPetPayload) => {
-    if (editingReport) {
-      setReports((prev) =>
-        prev.map((item) =>
-          item.id === editingReport.id
-            ? {
-                ...item,
-                petName: payload.petName,
-                species: payload.species,
-                breed: payload.breed,
-                details: payload.details,
-                zone: payload.zone,
-                phone: payload.phone,
-                imageUrl: payload.imageUrl,
-                latitude: payload.latitude,
-                longitude: payload.longitude,
-              }
-            : item
-        )
-      );
-      setEditingReport(null);
-      return;
+  const handleSubmitReport = async (payload: NewLostPetPayload) => {
+    try {
+      if (editingReport) {
+        if (editingReport.ownerId !== currentUserId) return;
+        await updateDoc(doc(db, 'lost_pets', editingReport.id), {
+          petName: payload.petName,
+          species: payload.species,
+          breed: payload.breed,
+          details: payload.details,
+          zone: payload.zone,
+          phone: payload.phone,
+          imageUrl: payload.imageUrl || null,
+          latitude: payload.latitude,
+          longitude: payload.longitude,
+        });
+        setEditingReport(null);
+        return;
+      }
+
+      await addDoc(collection(db, 'lost_pets'), {
+        ownerId: currentUserId,
+        createdAt: Date.now(),
+        status: 'lost',
+        petName: payload.petName,
+        species: payload.species,
+        breed: payload.breed,
+        details: payload.details,
+        zone: payload.zone,
+        phone: payload.phone,
+        imageUrl: payload.imageUrl || null,
+        timeAgo: 'Hace un momento',
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+      });
+
+      handleFocusPetOnMap({ latitude: payload.latitude, longitude: payload.longitude });
+    } catch {
+      Alert.alert('Error', 'No se pudo guardar el reporte. Intenta de nuevo.');
     }
-
-    const newReport: LostPetReport = {
-      id: Date.now().toString(),
-      ownerId: CURRENT_USER_ID,
-      createdAt: Date.now(),
-      status: 'lost',
-      petName: payload.petName,
-      species: payload.species,
-      breed: payload.breed,
-      details: payload.details,
-      zone: payload.zone,
-      phone: payload.phone,
-      imageUrl: payload.imageUrl,
-      timeAgo: 'Hace un momento',
-      latitude: payload.latitude,
-      longitude: payload.longitude,
-    };
-
-    setReports((prev) => [newReport, ...prev]);
-    handleFocusPetOnMap(newReport);
   };
 
-  // Funciones del menú de 3 puntos (solo para el dueño): editar, marcar como encontrado o eliminar.
   const handleEditSelectedReport = () => {
-    if (!optionsReport) return;
+    if (!optionsReport || optionsReport.ownerId !== currentUserId) return;
     const target = optionsReport;
     setOptionsReport(null);
     setTimeout(() => {
@@ -202,21 +200,22 @@ export default function MapScreen() {
     }, 280);
   };
 
-  const handleMarkAsFound = () => {
-    if (!optionsReport) return;
+  const handleMarkAsFound = async () => {
+    if (!optionsReport || optionsReport.ownerId !== currentUserId) return;
     const targetId = optionsReport.id;
-    setReports((prev) =>
-      prev.map((item) =>
-        item.id === targetId
-          ? { ...item, status: 'found', foundAt: Date.now() }
-          : item
-      )
-    );
     setOptionsReport(null);
+    try {
+      await updateDoc(doc(db, 'lost_pets', targetId), {
+        status: 'found',
+        foundAt: Date.now(),
+      });
+    } catch {
+      Alert.alert('Error', 'No se pudo actualizar el estado del reporte.');
+    }
   };
 
   const handleDeleteSelectedReport = () => {
-    if (!optionsReport) return;
+    if (!optionsReport || optionsReport.ownerId !== currentUserId) return;
     const target = optionsReport;
     setOptionsReport(null);
 
@@ -228,15 +227,18 @@ export default function MapScreen() {
         {
           text: 'Eliminar',
           style: 'destructive',
-          onPress: () => {
-            setReports((prev) => prev.filter((item) => item.id !== target.id));
+          onPress: async () => {
+            try {
+              await deleteDoc(doc(db, 'lost_pets', target.id));
+            } catch {
+              Alert.alert('Error', 'No se pudo eliminar el reporte.');
+            }
           },
         },
       ]
     );
   };
 
-  // Abre WhatsApp directo con un mensaje prellenado hacia el número del dueño.
   const handleContactWhatsApp = (report: LostPetReport) => {
     const message = encodeURIComponent(
       `Hola, vi tu reporte en PetFind sobre ${report.petName} (${report.breed}) en ${report.zone}.`
@@ -247,7 +249,6 @@ export default function MapScreen() {
     });
   };
 
-  // Filtra por búsqueda, especie, límite de 5 días en "Recientes" y oculta los encontrados que ya pasaron 24h.
   const now = Date.now();
   const filteredReports = reports.filter((item) => {
     if (item.status === 'found' && item.foundAt && now - item.foundAt >= FOUND_TTL_MS) {
@@ -261,18 +262,17 @@ export default function MapScreen() {
       matchesCategory = item.species === activeFilter;
     }
 
-    const query = searchQuery.toLowerCase().trim();
+    const qText = searchQuery.toLowerCase().trim();
     const matchesSearch =
-      !query ||
-      item.petName.toLowerCase().includes(query) ||
-      item.zone.toLowerCase().includes(query) ||
-      item.breed.toLowerCase().includes(query) ||
-      item.details.toLowerCase().includes(query);
+      !qText ||
+      item.petName.toLowerCase().includes(qText) ||
+      item.zone.toLowerCase().includes(qText) ||
+      item.breed.toLowerCase().includes(qText) ||
+      item.details.toLowerCase().includes(qText);
 
     return matchesCategory && matchesSearch;
   });
 
-  // Divide los reportes en los que están dentro de tu perímetro de 200 m y los reportes en general fuera de tu zona.
   const nearbyReports = filteredReports.filter(
     (r) => getDistanceKm(userCoords.latitude, userCoords.longitude, r.latitude, r.longitude) <= NEARBY_RADIUS_KM
   );
@@ -282,36 +282,34 @@ export default function MapScreen() {
 
   const activeLostNearbyCount = nearbyReports.filter((r) => r.status === 'lost').length;
 
-  // Dibuja los pines circulares en el mapa; el borde se pone rojo si está perdido y verde si ya fue encontrado.
-  const renderPetMarkers = (list: LostPetReport[]) =>
-    list.map((report) => {
+  // Convierte al usuario y a las mascotas filtradas en marcadores para OpenStreetMap.
+  const mapMarkers: OsmMarker[] = [
+    {
+      id: 'user-location',
+      latitude: userCoords.latitude,
+      longitude: userCoords.longitude,
+      title: 'Tu ubicación',
+      color: '#2563EB',
+    },
+    ...filteredReports.map((report) => {
       const isFound = report.status === 'found';
-      return (
-        <Marker
-          key={report.id}
-          coordinate={{ latitude: report.latitude, longitude: report.longitude }}
-          title={`${report.petName} (${isFound ? 'Encontrado' : 'Perdido'})`}
-          description={`${report.breed} • ${report.zone}`}
-        >
-          <View style={[styles.customPinOuter, isFound && styles.customPinOuterFound]}>
-            {Boolean(report.imageUrl) ? (
-              <Image source={{ uri: report.imageUrl }} style={styles.customPinImage} resizeMode="cover" />
-            ) : (
-              <View style={[styles.customPinFallback, isFound && styles.customPinFallbackFound]}>
-                <Ionicons name={isFound ? 'checkmark' : 'paw'} size={18} color="#FFFFFF" />
-              </View>
-            )}
-          </View>
-        </Marker>
-      );
-    });
+      return {
+        id: report.id,
+        latitude: report.latitude,
+        longitude: report.longitude,
+        title: `${report.petName} (${isFound ? 'Encontrado' : 'Perdido'})`,
+        description: `${report.breed} • ${report.zone}`,
+        color: isFound ? '#2E7D32' : '#E53935',
+      };
+    }),
+  ];
 
   const expandedTopPadding = Math.max(insets.top, Platform.OS === 'ios' ? 54 : 16);
   const expandedBottomPadding = Math.max(insets.bottom, 20);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFF8DF" />
+      <StatusBar barStyle="dark-content"/> 
 
       <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
@@ -319,7 +317,6 @@ export default function MapScreen() {
           <Text style={styles.subtitle}>Reportes activos en tu comunidad</Text>
         </View>
 
-        {/* Barra de búsqueda junto al botón único de Reportar. */}
         <View style={styles.searchRow}>
           <View style={styles.searchContainer}>
             <Ionicons name="search-outline" size={19} color="#8C8275" style={styles.searchIcon} />
@@ -342,7 +339,6 @@ export default function MapScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Filtros horizontales: Todos, Perros, Gatos y Recientes. */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtersScroll}>
           {(['Todos', 'Perros', 'Gatos', 'Recientes'] as const).map((filter) => (
             <TouchableOpacity
@@ -358,34 +354,18 @@ export default function MapScreen() {
           ))}
         </ScrollView>
 
-        {/* Mapa principal con el perímetro azul de 200 m, el contador de alertas y el botón para expandirlo. */}
         <View style={styles.mapCard}>
-          <MapView
-            ref={miniMapRef}
-            provider={PROVIDER_DEFAULT}
+          <OsmMapView
+            center={mapCenter}
+            zoom={15}
+            markers={mapMarkers}
+            circle={{
+              latitude: userCoords.latitude,
+              longitude: userCoords.longitude,
+              radius: NEARBY_RADIUS_METERS,
+            }}
             style={styles.map}
-            initialRegion={initialRegion}
-            showsUserLocation={hasLocationPermission}
-            showsMyLocationButton={false}
-          >
-            <Circle
-              center={userCoords}
-              radius={NEARBY_RADIUS_METERS}
-              strokeWidth={2}
-              strokeColor="rgba(37, 99, 235, 0.75)"
-              fillColor="rgba(37, 99, 235, 0.14)"
-            />
-
-            {!hasLocationPermission && (
-              <Marker coordinate={userCoords} title="Tu ubicación">
-                <View style={styles.userDotOuter}>
-                  <View style={styles.userDotInner} />
-                </View>
-              </Marker>
-            )}
-
-            {renderPetMarkers(filteredReports)}
-          </MapView>
+          />
 
           <View style={styles.mapBadge}>
             <View
@@ -410,7 +390,6 @@ export default function MapScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Sección 1: reportes dentro de tu perímetro cercano. */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Ayudemos a encontrarlos</Text>
           <Text style={styles.sectionCount}>{nearbyReports.length} en tu zona</Text>
@@ -431,7 +410,7 @@ export default function MapScreen() {
             <LostPetCard
               key={report.id}
               report={report}
-              isOwner={report.ownerId === CURRENT_USER_ID}
+              isOwner={report.ownerId === currentUserId}
               distanceKm={getDistanceKm(
                 userCoords.latitude,
                 userCoords.longitude,
@@ -445,7 +424,6 @@ export default function MapScreen() {
           ))
         )}
 
-        {/* Sección 2: reportes en general que están fuera de tu zona pero siguen visibles para toda la comunidad. */}
         {generalReports.length > 0 && (
           <View style={styles.outOfRangeSection}>
             <View style={styles.outOfRangeHeader}>
@@ -458,7 +436,7 @@ export default function MapScreen() {
               <LostPetCard
                 key={report.id}
                 report={report}
-                isOwner={report.ownerId === CURRENT_USER_ID}
+                isOwner={report.ownerId === currentUserId}
                 distanceKm={getDistanceKm(
                   userCoords.latitude,
                   userCoords.longitude,
@@ -475,7 +453,6 @@ export default function MapScreen() {
         )}
       </ScrollView>
 
-      {/* Modal que abre el mapa a pantalla completa al tocar el botón de expandir. */}
       <Modal
         visible={mapExpanded}
         animationType="slide"
@@ -483,31 +460,17 @@ export default function MapScreen() {
         onRequestClose={() => setMapExpanded(false)}
       >
         <View style={styles.fullMapContainer}>
-          <MapView
-            ref={fullMapRef}
-            provider={PROVIDER_DEFAULT}
+          <OsmMapView
+            center={mapCenter}
+            zoom={15}
+            markers={mapMarkers}
+            circle={{
+              latitude: userCoords.latitude,
+              longitude: userCoords.longitude,
+              radius: NEARBY_RADIUS_METERS,
+            }}
             style={StyleSheet.absoluteFill}
-            initialRegion={initialRegion}
-            showsUserLocation={hasLocationPermission}
-            showsMyLocationButton={false}
-          >
-            <Circle
-              center={userCoords}
-              radius={NEARBY_RADIUS_METERS}
-              strokeWidth={2}
-              strokeColor="rgba(37, 99, 235, 0.75)"
-              fillColor="rgba(37, 99, 235, 0.14)"
-            />
-
-            {!hasLocationPermission && (
-              <Marker coordinate={userCoords} title="Tu ubicación">
-                <View style={styles.userDotOuter}>
-                  <View style={styles.userDotInner} />
-                </View>
-              </Marker>
-            )}
-            {renderPetMarkers(filteredReports)}
-          </MapView>
+          />
 
           <View style={[styles.fullMapTopBar, { top: expandedTopPadding }]}>
             <TouchableOpacity
@@ -534,7 +497,7 @@ export default function MapScreen() {
 
             <TouchableOpacity
               style={styles.fullMapCircleBtn}
-              onPress={() => handleCenterOnUser(true)}
+              onPress={handleCenterOnUser}
               activeOpacity={0.85}
             >
               <Ionicons name="locate-outline" size={22} color="#3D3425" />
@@ -557,7 +520,6 @@ export default function MapScreen() {
         </View>
       </Modal>
 
-      {/* Menú deslizable de los 3 puntos para que el dueño marque encontrado, edite o borre su reporte. */}
       <BottomSheet
         visible={optionsReport !== null}
         onClose={() => setOptionsReport(null)}
@@ -596,7 +558,6 @@ export default function MapScreen() {
         </TouchableOpacity>
       </BottomSheet>
 
-      {/* Formulario reutilizable que sirve tanto para crear un reporte nuevo como para editar uno existente. */}
       <ReportLostPetSheet
         visible={reportSheetVisible}
         userCoords={userCoords}
@@ -612,7 +573,6 @@ export default function MapScreen() {
 }
 
 const styles = StyleSheet.create({
-  // Contenedor principal y márgenes del scroll (deja espacio abajo para que la barra flotante no tape nada).
   safeArea: {
     flex: 1,
     backgroundColor: '#FFF8DF',
@@ -635,7 +595,6 @@ const styles = StyleSheet.create({
     color: '#6E6252',
     marginTop: 2,
   },
-  // Fila superior donde van la caja del buscador y el botón oscuro de "Reportar".
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -676,7 +635,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: 'bold',
   },
-  // Píldoras de filtro horizontal (Todos, Perros, Gatos y Recientes).
   filtersScroll: {
     marginBottom: 16,
   },
@@ -703,7 +661,6 @@ const styles = StyleSheet.create({
   filterTextActive: {
     color: '#FFF8DF',
   },
-  // Contenedor del mapa pequeño, su etiqueta de estado abajo a la izquierda y el botón de expandir a la derecha.
   mapCard: {
     height: 225,
     borderRadius: 16,
@@ -753,52 +710,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E8DFCE',
   },
-  // Punto azul de respaldo para el usuario y pines circulares de cada mascota (rojo perdido / verde encontrado).
-  userDotOuter: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: 'rgba(59, 130, 246, 0.25)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  userDotInner: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#2563EB',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  customPinOuter: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    borderWidth: 2.5,
-    borderColor: '#E53935',
-    backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  customPinOuterFound: {
-    borderColor: '#2E7D32',
-  },
-  customPinImage: {
-    width: '100%',
-    height: '100%',
-  },
-  customPinFallback: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#E53935',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  customPinFallbackFound: {
-    backgroundColor: '#2E7D32',
-  },
-  // Encabezados de lista, tarjeta vacía cuando no hay alertas en 200 m y bloque de "Reportes en general".
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -861,7 +772,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#3D3425',
   },
-  // Controles flotantes del modal del mapa expandido a pantalla completa.
   fullMapContainer: {
     flex: 1,
     backgroundColor: '#E8DFCE',
@@ -923,7 +833,6 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 6,
   },
-  // Filas táctiles del menú deslizable de los 3 puntos (Encontrado, Editar y Eliminar).
   optionRow: {
     flexDirection: 'row',
     alignItems: 'center',

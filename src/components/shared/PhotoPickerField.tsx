@@ -24,6 +24,12 @@ const GRID_GAP = 2;
 const TILE_WIDTH = (SCREEN_WIDTH - GRID_GAP * 2) / 3;
 const TILE_HEIGHT = TILE_WIDTH * 1.35;
 
+// Tipo propio compatible con cualquier versión de expo-media-library
+interface GalleryAsset {
+  id: string;
+  uri: string;
+}
+
 // Abre la cámara o galería nativa solicitando los permisos oficiales del sistema operativo
 export const pickImageNative = async (
   source: 'gallery' | 'camera',
@@ -49,6 +55,7 @@ export const pickImageNative = async (
     allowsEditing: source === 'camera', // evita doble recorte al elegir fotos ya existentes
     aspect,
     quality: 0.75, // comprime al 75% para subir rápido a Firebase Storage
+    cameraType: ImagePicker.CameraType.back, // abre la cámara trasera por defecto (sin efecto espejo)
   };
 
   const result =
@@ -64,11 +71,11 @@ export const pickImageNative = async (
 
 type GalleryTile =
   | { id: 'camera-tile'; isCamera: true }
-  | { id: string; isCamera: false; asset: MediaLibrary.Asset };
+  | { id: string; isCamera: false; asset: GalleryAsset };
 
 // Miniatura individual: en Android pinta al instante y en iOS resuelve localUri (incluso fotos en iCloud) sin bloquear el resto
 const GalleryPhotoTile = React.memo(
-  ({ asset, onSelect }: { asset: MediaLibrary.Asset; onSelect: (uri: string) => void }) => {
+  ({ asset, onSelect }: { asset: GalleryAsset; onSelect: (uri: string) => void }) => {
     const [displayUri, setDisplayUri] = useState<string | null>(
       Platform.OS === 'android' ? asset.uri : null
     );
@@ -184,17 +191,17 @@ export const MediaGalleryModal = ({
 
       const result = await MediaLibrary.getAssetsAsync({
         first: 24,
-        mediaType: [MediaLibrary.MediaType.photo],
-        sortBy: [MediaLibrary.SortBy.creationTime], // ordena de la más reciente a la más antigua
+        mediaType: ['photo'] as any,
+        sortBy: ['creationTime'] as any, // ordena de la más reciente a la más antigua
       });
 
       endCursorRef.current = result.endCursor;
       hasNextPageRef.current = result.hasNextPage;
 
-      const tiles: GalleryTile[] = result.assets.map((asset) => ({
+      const tiles: GalleryTile[] = result.assets.map((asset: any) => ({
         id: asset.id,
         isCamera: false,
-        asset,
+        asset: { id: asset.id, uri: asset.uri },
       }));
       setPhotos([{ id: 'camera-tile', isCamera: true }, ...tiles]);
     } catch (err) {
@@ -214,17 +221,17 @@ export const MediaGalleryModal = ({
       const result = await MediaLibrary.getAssetsAsync({
         first: 24,
         after: endCursorRef.current,
-        mediaType: [MediaLibrary.MediaType.photo],
-        sortBy: [MediaLibrary.SortBy.creationTime],
+        mediaType: ['photo'] as any,
+        sortBy: ['creationTime'] as any,
       });
 
       endCursorRef.current = result.endCursor;
       hasNextPageRef.current = result.hasNextPage;
 
-      const moreTiles: GalleryTile[] = result.assets.map((asset) => ({
+      const moreTiles: GalleryTile[] = result.assets.map((asset: any) => ({
         id: asset.id,
         isCamera: false,
-        asset,
+        asset: { id: asset.id, uri: asset.uri },
       }));
       setPhotos((prev) => [...prev, ...moreTiles]);
     } catch {
@@ -302,7 +309,7 @@ export const MediaGalleryModal = ({
                   <Text style={styles.permissionBtnText}>Permitir acceso</Text>
                 </TouchableOpacity>
               </View>
-            ) : null
+            ) : undefined
           }
         />
       </View>

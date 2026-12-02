@@ -1,5 +1,5 @@
 // src/screens/CompanionScreen.tsx
-import React, { useState } from 'react'; // useState maneja la lista de mascotas, la activa y los modales
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,12 +11,14 @@ import {
   Switch,
   TextInput,
   Alert,
-} from 'react-native'; // componentes nativos de interfaz
-import { SafeAreaView } from 'react-native-safe-area-context'; // protege márgenes en iPhone y Android
-import { Ionicons } from '@expo/vector-icons'; // iconos vectoriales
-import { COLORS, SPACING, TYPOGRAPHY, SHADOWS } from '../config/theme'; // paleta oficial de PetFind
-import { BottomSheet } from '../components/shared/BottomSheet'; // hoja deslizable que cierra al tocar fuera
-import { MediaGalleryModal, pickImageNative } from '../components/shared/PhotoPickerField'; // galería y cámara nativas
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { auth, db } from '../config/firebase';
+import { COLORS, SPACING, TYPOGRAPHY, SHADOWS } from '../config/theme';
+import { BottomSheet } from '../components/shared/BottomSheet';
+import { MediaGalleryModal, pickImageNative } from '../components/shared/PhotoPickerField';
 import {
   RegisteredPet,
   VaccineInfo,
@@ -25,54 +27,130 @@ import {
 } from '../components/companion/companionData';
 import { PetRegistrationModal } from '../components/companion/PetRegistrationModal';
 
+// Sugerencias rápidas para el nombre del recordatorio de comida
+const MEAL_PRESETS = ['Desayuno', 'Comida', 'Cena', 'Merienda'];
+
+// Convierte un texto como "08:30 AM" a hora, minuto y periodo para el selector
+const parseTimeString = (timeStr: string) => {
+  const match = timeStr.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+  if (!match) return { hour: 8, minute: 0, period: 'AM' as 'AM' | 'PM' };
+  const parsedHour = Math.min(12, Math.max(1, parseInt(match[1], 10)));
+  const parsedMin = Math.min(55, Math.max(0, Math.floor(parseInt(match[2], 10) / 5) * 5));
+  const parsedPeriod = match[3].toUpperCase() === 'PM' ? 'PM' : 'AM';
+  return { hour: parsedHour, minute: parsedMin, period: parsedPeriod as 'AM' | 'PM' };
+};
+
+// Da formato "08:00 AM" a la hora seleccionada en el selector universal
+const formatTimeString = (hour: number, minute: number, period: 'AM' | 'PM') => {
+  const hh = String(hour).padStart(2, '0');
+  const mm = String(minute).padStart(2, '0');
+  return `${hh}:${mm} ${period}`;
+};
+
 export const CompanionScreen = () => {
-  // Arreglo de mascotas registradas (permite tener varios perros y gatos a la vez)
+  // Estados principales sincronizados con Firestore
   const [pets, setPets] = useState<RegisteredPet[]>([]);
   const [activePetId, setActivePetId] = useState<string | null>(null);
+  const [isPetsPrivate, setIsPetsPrivate] = useState(false);
+  const [vetHistory, setVetHistory] = useState<string[]>([]);
 
-  // Controladores de modales y hojas deslizables
+  // Estados de modales de registro, edición y fotografía
   const [registrationVisible, setRegistrationVisible] = useState(false);
   const [editingPet, setEditingPet] = useState<RegisteredPet | null>(null);
   const [photoSheetVisible, setPhotoSheetVisible] = useState(false);
   const [galleryModalVisible, setGalleryModalVisible] = useState(false);
 
-  // Hoja de registro de vacuna pendiente (exige fecha real y veterinaria para evitar toques falsos)
+  // Estados para el registro de vacunas aplicadas
   const [vaccineToRegister, setVaccineToRegister] = useState<VaccineInfo | null>(null);
   const [vaccineDateInput, setVaccineDateInput] = useState('');
   const [vaccineClinicInput, setVaccineClinicInput] = useState('');
 
+  // Estados para crear o editar un recordatorio de comida personalizado
+  const [mealSheetVisible, setMealSheetVisible] = useState(false);
+  const [editingMealId, setEditingMealId] = useState<string | null>(null);
+  const [mealLabelInput, setMealLabelInput] = useState('Desayuno');
+  const [mealHour, setMealHour] = useState(8);
+  const [mealMinute, setMealMinute] = useState(0);
+  const [mealPeriod, setMealPeriod] = useState<'AM' | 'PM'>('AM');
+
+  // Escucha en tiempo real las mascotas, privacidad e historial de veterinarias del usuario
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+
+    const unsub = onSnapshot(doc(db, 'users', uid), (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
+      if (Array.isArray(data.pets)) {
+        setPets(data.pets);
+      }
+      if (typeof data.isPetsPrivate === 'boolean') {
+        setIsPetsPrivate(data.isPetsPrivate);
+      }
+      if (Array.isArray(data.vetHistory)) {
+        setVetHistory(data.vetHistory);
+      }
+    });
+
+    return () => unsub();
+  }, []);
+
+  // Limpia valores undefined y guarda los cambios en Firestore
+  const syncCompanionData = async (fields: Record<string, any>) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    try {
+      const cleanFields = JSON.parse(JSON.stringify(fields));
+      await setDoc(doc(db, 'users', uid), cleanFields, { merge: true });
+    } catch (e) {
+      console.warn('Error sincronizando Mi Compañero en Firestore:', e);
+    }
+  };
+
+  // Actualiza el estado local de mascotas y lo sincroniza con Firestore
+  const updatePetsAndSync = (nextPets: RegisteredPet[]) => {
+    setPets(nextPets);
+    syncCompanionData({
+      pets: nextPets,
+      petsCount: nextPets.length,
+    });
+  };
+
+  // Cambia la privacidad de las mascotas y la guarda en Firestore
+  const handleTogglePetsPrivate = (val: boolean) => {
+    setIsPetsPrivate(val);
+    syncCompanionData({ isPetsPrivate: val });
+  };
+
   // Mascota actualmente seleccionada en la barra superior
   const activePet = pets.find((p) => p.id === activePetId) || pets[0] || null;
 
-  // Abre el modal en modo "Nueva mascota" (campos vacíos)
   const handleOpenNewPet = () => {
     setEditingPet(null);
     setRegistrationVisible(true);
   };
 
-  // Abre el modal en modo "Editar mascota actual"
   const handleOpenEditPet = () => {
     if (!activePet) return;
     setEditingPet(activePet);
     setRegistrationVisible(true);
   };
 
-  // Guarda una mascota nueva en el arreglo o actualiza la que estaba en edición
   const handleSavePet = (savedPet: RegisteredPet, isEdit: boolean) => {
-    if (isEdit) {
-      setPets((prev) => prev.map((p) => (p.id === savedPet.id ? savedPet : p)));
-    } else {
-      setPets((prev) => [...prev, savedPet]);
-    }
+    const nextPets = isEdit
+      ? pets.map((p) => (p.id === savedPet.id ? savedPet : p))
+      : [...pets, savedPet];
+    updatePetsAndSync(nextPets);
     setActivePetId(savedPet.id);
   };
 
-  // Actualiza la foto real de la mascota activa
+  // Guarda una foto personalizada para la mascota activa
   const handleSetCustomPhoto = (uri: string) => {
     if (!activePet) return;
-    setPets((prev) =>
-      prev.map((p) => (p.id === activePet.id ? { ...p, customPhotoUri: uri } : p))
+    const nextPets = pets.map((p) =>
+      p.id === activePet.id ? { ...p, customPhotoUri: uri } : p
     );
+    updatePetsAndSync(nextPets);
   };
 
   const handleTakeRealPhoto = async () => {
@@ -88,31 +166,118 @@ export const CompanionScreen = () => {
     setTimeout(() => setGalleryModalVisible(true), 280);
   };
 
-  // Activa o desactiva un recordatorio de horario de comida (solo notificación programada)
+  // Activa o desactiva un recordatorio de comida existente
   const handleToggleFeedingTime = (scheduleId: string) => {
     if (!activePet) return;
-    setPets((prev) =>
-      prev.map((p) =>
-        p.id === activePet.id
-          ? {
-              ...p,
-              feedingSchedule: p.feedingSchedule.map((slot) =>
-                slot.id === scheduleId ? { ...slot, enabled: !slot.enabled } : slot
-              ),
-            }
-          : p
-      )
+    const nextPets = pets.map((p) =>
+      p.id === activePet.id
+        ? {
+            ...p,
+            feedingSchedule: (p.feedingSchedule || []).map((slot) =>
+              slot.id === scheduleId ? { ...slot, enabled: !slot.enabled } : slot
+            ),
+          }
+        : p
     );
+    updatePetsAndSync(nextPets);
   };
 
-  // Abre la hoja para registrar una vacuna pendiente pidiendo fecha real y veterinaria
+  // Abre el selector universal para agregar un nuevo horario de comida
+  const handleOpenAddMeal = () => {
+    setEditingMealId(null);
+    setMealLabelInput('Desayuno');
+    setMealHour(8);
+    setMealMinute(0);
+    setMealPeriod('AM');
+    setMealSheetVisible(true);
+  };
+
+  // Abre el selector universal precargado con los datos de un horario existente
+  const handleOpenEditMeal = (slot: { id: string; label: string; time: string }) => {
+    const parsed = parseTimeString(slot.time);
+    setEditingMealId(slot.id);
+    setMealLabelInput(slot.label);
+    setMealHour(parsed.hour);
+    setMealMinute(parsed.minute);
+    setMealPeriod(parsed.period);
+    setMealSheetVisible(true);
+  };
+
+  // Sube o baja la hora (1 a 12)
+  const stepHour = (delta: number) => {
+    setMealHour((prev) => {
+      const next = prev + delta;
+      if (next > 12) return 1;
+      if (next < 1) return 12;
+      return next;
+    });
+  };
+
+  // Sube o baja los minutos en intervalos de 5 (00 a 55)
+  const stepMinute = (delta: number) => {
+    setMealMinute((prev) => {
+      const next = prev + delta;
+      if (next >= 60) return 0;
+      if (next < 0) return 55;
+      return next;
+    });
+  };
+
+  // Guarda el nuevo recordatorio de comida o actualiza el seleccionado
+  const handleSaveMealReminder = () => {
+    if (!activePet) return;
+    const cleanLabel = mealLabelInput.trim() || 'Comida';
+    const formattedTime = formatTimeString(mealHour, mealMinute, mealPeriod);
+    const currentSchedule = activePet.feedingSchedule || [];
+
+    const nextSchedule = editingMealId
+      ? currentSchedule.map((slot) =>
+          slot.id === editingMealId
+            ? { ...slot, label: cleanLabel, time: formattedTime }
+            : slot
+        )
+      : [
+          ...currentSchedule,
+          {
+            id: `meal-${Date.now()}`,
+            label: cleanLabel,
+            time: formattedTime,
+            enabled: true,
+          },
+        ];
+
+    const nextPets = pets.map((p) =>
+      p.id === activePet.id ? { ...p, feedingSchedule: nextSchedule } : p
+    );
+    updatePetsAndSync(nextPets);
+    setMealSheetVisible(false);
+  };
+
+  // Elimina el recordatorio de comida que se está editando
+  const handleDeleteMealReminder = () => {
+    if (!activePet || !editingMealId) return;
+    const nextPets = pets.map((p) =>
+      p.id === activePet.id
+        ? {
+            ...p,
+            feedingSchedule: (p.feedingSchedule || []).filter(
+              (slot) => slot.id !== editingMealId
+            ),
+          }
+        : p
+    );
+    updatePetsAndSync(nextPets);
+    setMealSheetVisible(false);
+  };
+
+  // Abre el modal de vacuna y precarga la última veterinaria del historial
   const handleOpenVaccineModal = (vaccine: VaccineInfo) => {
     setVaccineToRegister(vaccine);
     setVaccineDateInput(getTodayFormatted());
-    setVaccineClinicInput('');
+    setVaccineClinicInput(vetHistory.length > 0 ? vetHistory[0] : '');
   };
 
-  // Valida fecha y veterinaria antes de mover la vacuna de Pendiente a Al día
+  // Valida y guarda una vacuna aplicada, actualizando el historial de veterinarias
   const handleConfirmVaccineRecord = () => {
     if (!activePet || !vaccineToRegister) return;
 
@@ -122,7 +287,8 @@ export const CompanionScreen = () => {
       return;
     }
 
-    if (!vaccineClinicInput.trim()) {
+    const cleanClinic = vaccineClinicInput.trim();
+    if (!cleanClinic) {
       Alert.alert(
         'Falta comprobante de clínica',
         'Escribe el nombre de la veterinaria o médico que aplicó la vacuna.'
@@ -133,29 +299,41 @@ export const CompanionScreen = () => {
     const newRecord = buildAppliedVaccineRecord(
       vaccineToRegister,
       vaccineDateInput.trim(),
-      vaccineClinicInput.trim()
+      cleanClinic
     );
 
-    setPets((prev) =>
-      prev.map((p) =>
-        p.id === activePet.id
-          ? {
-              ...p,
-              appliedVaccines: [newRecord, ...p.appliedVaccines],
-              pendingVaccines: p.pendingVaccines.filter((v) => v.id !== vaccineToRegister.id),
-            }
-          : p
-      )
+    const nextPets = pets.map((p) =>
+      p.id === activePet.id
+        ? {
+            ...p,
+            appliedVaccines: [newRecord, ...p.appliedVaccines],
+            pendingVaccines: p.pendingVaccines.filter((v) => v.id !== vaccineToRegister.id),
+          }
+        : p
     );
+
+    // Guarda la veterinaria al principio del historial sin duplicados
+    const nextVetHistory = [
+      cleanClinic,
+      ...vetHistory.filter((c) => c.toLowerCase() !== cleanClinic.toLowerCase()),
+    ].slice(0, 10);
+
+    setPets(nextPets);
+    setVetHistory(nextVetHistory);
+    syncCompanionData({
+      pets: nextPets,
+      petsCount: nextPets.length,
+      vetHistory: nextVetHistory,
+    });
 
     setVaccineToRegister(null);
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
+      <StatusBar barStyle="dark-content" />
 
-      {/* Encabezado con botón rápido para agregar otra mascota cuando ya hay al menos una */}
+      {/* Encabezado superior */}
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>Mi Compañero</Text>
@@ -179,8 +357,33 @@ export const CompanionScreen = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {/* Control único de privacidad para ocultar mascotas en el perfil */}
+        <View style={styles.privacyBanner}>
+          <View style={styles.privacyIconCircle}>
+            <Ionicons
+              name={isPetsPrivate ? 'eye-off-outline' : 'eye-outline'}
+              size={20}
+              color={COLORS.primary}
+            />
+          </View>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={styles.privacyTitle}>Ocultar mis mascotas</Text>
+            <Text style={styles.privacySubtitle}>
+              {isPetsPrivate
+                ? 'Tus mascotas están ocultas para otros usuarios en tu perfil.'
+                : 'Otros usuarios pueden ver tus mascotas al visitar tu perfil.'}
+            </Text>
+          </View>
+          <Switch
+            value={isPetsPrivate}
+            onValueChange={handleTogglePetsPrivate}
+            trackColor={{ false: '#E0D7C6', true: COLORS.primary }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
         {!activePet ? (
-          /* Vista de invitación cuando aún no hay ninguna mascota registrada */
+          // Tarjeta de bienvenida cuando aún no hay mascotas registradas
           <View style={styles.emptyCard}>
             <View style={styles.credentialPreview}>
               <View style={styles.credentialAvatar}>
@@ -219,7 +422,7 @@ export const CompanionScreen = () => {
           </View>
         ) : (
           <>
-            {/* Selector horizontal de mascotas para alternar entre varios perros y gatos */}
+            {/* Selector horizontal de mascotas registradas */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -257,7 +460,6 @@ export const CompanionScreen = () => {
                 );
               })}
 
-              {/* Botón adicional al final de la barra para sumar otra mascota */}
               <TouchableOpacity
                 style={styles.petChipAdd}
                 onPress={handleOpenNewPet}
@@ -268,7 +470,7 @@ export const CompanionScreen = () => {
               </TouchableOpacity>
             </ScrollView>
 
-            {/* Credencial de la mascota activa: foto real, ilustración de raza o huella vectorial si es Mestizo */}
+            {/* Tarjeta principal con foto y datos básicos de la mascota */}
             <View style={styles.petCard}>
               <TouchableOpacity
                 style={styles.avatarWrapper}
@@ -285,7 +487,6 @@ export const CompanionScreen = () => {
                   </View>
                 )}
 
-                {/* Botón de cámara en esquina para subir la fotografía real */}
                 <View style={styles.cameraBadge}>
                   <Ionicons name="camera" size={17} color={COLORS.white} />
                 </View>
@@ -317,33 +518,59 @@ export const CompanionScreen = () => {
               </TouchableOpacity>
             </View>
 
-            {/* Agenda de notificaciones de comida (solo alertas programadas, sin botón manipulable) */}
+            {/* Sección de Recordatorios de Comida personalizables */}
             <View style={styles.section}>
-              <View style={styles.sectionTitleRow}>
-                <Ionicons name="notifications-outline" size={20} color={COLORS.primary} />
-                <Text style={styles.sectionTitle}>Recordatorios de Comida</Text>
+              <View style={styles.sectionHeaderBetween}>
+                <View style={styles.sectionTitleRow}>
+                  <Ionicons name="notifications-outline" size={20} color={COLORS.primary} />
+                  <Text style={styles.sectionTitle}>Recordatorios de Comida</Text>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.addMealMiniBtn}
+                  onPress={handleOpenAddMeal}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="add" size={16} color={COLORS.white} />
+                  <Text style={styles.addMealMiniText}>Agregar</Text>
+                </TouchableOpacity>
               </View>
+
               <Text style={styles.sectionHelper}>
-                Activa los horarios en los que deseas recibir un aviso para alimentar a {activePet.name}.
+                Toca cualquier horario para editar la hora o agregar tus propios recordatorios para {activePet.name}.
               </Text>
 
-              {activePet.feedingSchedule.map((slot) => (
-                <View key={slot.id} style={styles.feedingRow}>
-                  <View>
-                    <Text style={styles.feedingLabel}>{slot.label}</Text>
-                    <Text style={styles.feedingTime}>{slot.time}</Text>
+              {(activePet.feedingSchedule || []).length === 0 ? (
+                <Text style={styles.emptyVaccineText}>
+                  No hay horarios configurados. Toca "Agregar" para crear uno.
+                </Text>
+              ) : (
+                (activePet.feedingSchedule || []).map((slot) => (
+                  <View key={slot.id} style={styles.feedingRow}>
+                    <TouchableOpacity
+                      style={styles.feedingInfoTouchable}
+                      onPress={() => handleOpenEditMeal(slot)}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.feedingLabel}>{slot.label}</Text>
+                      <View style={styles.feedingTimeRow}>
+                        <Ionicons name="time-outline" size={13} color={COLORS.primary} />
+                        <Text style={styles.feedingTime}>{slot.time}</Text>
+                        <Text style={styles.feedingEditHint}>• Editar</Text>
+                      </View>
+                    </TouchableOpacity>
+                    <Switch
+                      value={slot.enabled}
+                      onValueChange={() => handleToggleFeedingTime(slot.id)}
+                      trackColor={{ false: '#E0D7C6', true: COLORS.primary }}
+                      thumbColor="#FFFFFF"
+                    />
                   </View>
-                  <Switch
-                    value={slot.enabled}
-                    onValueChange={() => handleToggleFeedingTime(slot.id)}
-                    trackColor={{ false: '#E0D7C6', true: COLORS.primary }}
-                    thumbColor="#FFFFFF"
-                  />
-                </View>
-              ))}
+                ))
+              )}
             </View>
 
-            {/* Carnet de Vacunación con respaldo de fecha y veterinaria */}
+            {/* Sección de Carnet de Vacunación */}
             <View style={styles.section}>
               <View style={styles.sectionTitleRow}>
                 <Ionicons name="medkit-outline" size={20} color={COLORS.primary} />
@@ -411,7 +638,7 @@ export const CompanionScreen = () => {
         )}
       </ScrollView>
 
-      {/* Modal modular para registrar una mascota nueva o editar la seleccionada */}
+      {/* Modal para registrar o editar datos de la mascota */}
       <PetRegistrationModal
         visible={registrationVisible}
         editingPet={editingPet}
@@ -419,7 +646,132 @@ export const CompanionScreen = () => {
         onSave={handleSavePet}
       />
 
-      {/* Hoja para registrar una vacuna pendiente con fecha y veterinaria obligatorias */}
+      {/* BottomSheet universal (iOS/Android) para personalizar horarios de comida */}
+      <BottomSheet
+        visible={mealSheetVisible}
+        onClose={() => setMealSheetVisible(false)}
+        title={editingMealId ? 'Editar recordatorio' : 'Nuevo recordatorio de comida'}
+      >
+        <View>
+          <Text style={styles.sheetInputLabel}>Nombre del horario</Text>
+          <TextInput
+            style={styles.sheetInput}
+            placeholder="Ej. Desayuno, Cena, Premio..."
+            placeholderTextColor={COLORS.neutralMedium}
+            value={mealLabelInput}
+            onChangeText={setMealLabelInput}
+          />
+
+          {/* Chips rápidos para elegir etiqueta con un toque */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.vetHistoryList}
+            style={{ marginBottom: 14 }}
+          >
+            {MEAL_PRESETS.map((preset) => {
+              const selected = mealLabelInput.trim().toLowerCase() === preset.toLowerCase();
+              return (
+                <TouchableOpacity
+                  key={preset}
+                  style={[styles.vetChip, selected && styles.vetChipSelected]}
+                  onPress={() => setMealLabelInput(preset)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.vetChipText, selected && styles.vetChipTextSelected]}>
+                    {preset}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          <Text style={styles.sheetInputLabel}>Selecciona la hora</Text>
+          <View style={styles.timePickerCard}>
+            {/* Selector de Hora */}
+            <View style={styles.timeColumn}>
+              <TouchableOpacity
+                style={styles.timeStepBtn}
+                onPress={() => stepHour(1)}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="chevron-up" size={22} color={COLORS.primary} />
+              </TouchableOpacity>
+              <Text style={styles.timeValueText}>{String(mealHour).padStart(2, '0')}</Text>
+              <TouchableOpacity
+                style={styles.timeStepBtn}
+                onPress={() => stepHour(-1)}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="chevron-down" size={22} color={COLORS.primary} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.timeColon}>:</Text>
+
+            {/* Selector de Minutos (en pasos de 5) */}
+            <View style={styles.timeColumn}>
+              <TouchableOpacity
+                style={styles.timeStepBtn}
+                onPress={() => stepMinute(5)}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="chevron-up" size={22} color={COLORS.primary} />
+              </TouchableOpacity>
+              <Text style={styles.timeValueText}>{String(mealMinute).padStart(2, '0')}</Text>
+              <TouchableOpacity
+                style={styles.timeStepBtn}
+                onPress={() => stepMinute(-5)}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="chevron-down" size={22} color={COLORS.primary} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Selector AM / PM */}
+            <View style={styles.periodColumn}>
+              {(['AM', 'PM'] as const).map((p) => {
+                const active = mealPeriod === p;
+                return (
+                  <TouchableOpacity
+                    key={p}
+                    style={[styles.periodBtn, active && styles.periodBtnActive]}
+                    onPress={() => setMealPeriod(p)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.periodBtnText, active && styles.periodBtnTextActive]}>
+                      {p}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={handleSaveMealReminder}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.primaryButtonText}>
+              {editingMealId ? 'Guardar cambios' : 'Guardar recordatorio'}
+            </Text>
+          </TouchableOpacity>
+
+          {editingMealId && (
+            <TouchableOpacity
+              style={styles.deleteMealBtn}
+              onPress={handleDeleteMealReminder}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="trash-outline" size={17} color={COLORS.danger} />
+              <Text style={styles.deleteMealText}>Eliminar este horario</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </BottomSheet>
+
+      {/* BottomSheet para registrar vacuna aplicada con historial de veterinarias */}
       <BottomSheet
         visible={vaccineToRegister !== null}
         onClose={() => setVaccineToRegister(null)}
@@ -450,6 +802,39 @@ export const CompanionScreen = () => {
               onChangeText={setVaccineClinicInput}
             />
 
+            {/* Historial de veterinarias guardadas para seleccionar con un toque */}
+            {vetHistory.length > 0 && (
+              <View style={styles.vetHistoryBox}>
+                <Text style={styles.vetHistoryLabel}>Historial de veterinarias:</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.vetHistoryList}
+                >
+                  {vetHistory.map((clinic) => {
+                    const selected = vaccineClinicInput.trim().toLowerCase() === clinic.toLowerCase();
+                    return (
+                      <TouchableOpacity
+                        key={clinic}
+                        style={[styles.vetChip, selected && styles.vetChipSelected]}
+                        onPress={() => setVaccineClinicInput(clinic)}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons
+                          name="medical-outline"
+                          size={13}
+                          color={selected ? COLORS.white : COLORS.primary}
+                        />
+                        <Text style={[styles.vetChipText, selected && styles.vetChipTextSelected]}>
+                          {clinic}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
+
             <TouchableOpacity
               style={styles.primaryButton}
               onPress={handleConfirmVaccineRecord}
@@ -461,7 +846,7 @@ export const CompanionScreen = () => {
         )}
       </BottomSheet>
 
-      {/* Hoja deslizable para cambiar la fotografía real de la mascota activa */}
+      {/* Opciones para cambiar la foto de la mascota */}
       <BottomSheet
         visible={photoSheetVisible}
         onClose={() => setPhotoSheetVisible(false)}
@@ -486,9 +871,10 @@ export const CompanionScreen = () => {
             style={styles.photoOption}
             onPress={() => {
               if (!activePet) return;
-              setPets((prev) =>
-                prev.map((p) => (p.id === activePet.id ? { ...p, customPhotoUri: undefined } : p))
+              const nextPets = pets.map((p) =>
+                p.id === activePet.id ? { ...p, customPhotoUri: undefined } : p
               );
+              updatePetsAndSync(nextPets);
               setPhotoSheetVisible(false);
             }}
             activeOpacity={0.75}
@@ -503,7 +889,6 @@ export const CompanionScreen = () => {
         )}
       </BottomSheet>
 
-      {/* Cuadrícula de galería para elegir foto real */}
       <MediaGalleryModal
         visible={galleryModalVisible}
         title="Foto de tu compañero"
@@ -562,6 +947,37 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: 110,
+  },
+  privacyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.white,
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    gap: 12,
+    ...SHADOWS.card,
+  },
+  privacyIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.secondaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  privacyTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.neutralDark,
+  },
+  privacySubtitle: {
+    fontSize: 12,
+    color: COLORS.neutralMedium,
+    marginTop: 2,
+    lineHeight: 16,
   },
   petSwitcherRow: {
     paddingHorizontal: SPACING.lg,
@@ -770,15 +1186,34 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.lg,
     ...SHADOWS.card,
   },
+  sectionHeaderBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 4,
   },
   sectionTitle: {
     ...TYPOGRAPHY.h2,
     color: COLORS.neutralDark,
+  },
+  addMealMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    gap: 3,
+  },
+  addMealMiniText: {
+    color: COLORS.white,
+    fontSize: 12,
+    fontWeight: '700',
   },
   sectionHelper: {
     fontSize: 12,
@@ -794,15 +1229,110 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.neutralLight,
   },
+  feedingInfoTouchable: {
+    flex: 1,
+    paddingRight: 10,
+  },
   feedingLabel: {
     fontSize: 14,
     fontWeight: '600',
     color: COLORS.neutralDark,
   },
+  feedingTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
   feedingTime: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: COLORS.neutralMedium,
-    marginTop: 1,
+    fontWeight: '600',
+  },
+  feedingEditHint: {
+    fontSize: 11.5,
+    color: COLORS.primary,
+    fontWeight: '600',
+  },
+  timePickerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.background,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.neutralLight,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    marginBottom: 16,
+    gap: 10,
+  },
+  timeColumn: {
+    alignItems: 'center',
+    width: 66,
+  },
+  timeStepBtn: {
+    width: 44,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.neutralLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  timeValueText: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: COLORS.neutralDark,
+    marginVertical: 6,
+  },
+  timeColon: {
+    fontSize: 26,
+    fontWeight: 'bold',
+    color: COLORS.neutralDark,
+    marginBottom: 4,
+  },
+  periodColumn: {
+    gap: 8,
+    marginLeft: 6,
+  },
+  periodBtn: {
+    width: 54,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.neutralLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  periodBtnActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  periodBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.neutralDark,
+  },
+  periodBtnTextActive: {
+    color: COLORS.white,
+  },
+  deleteMealBtn: {
+    marginTop: 10,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#FFEBEE',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+  },
+  deleteMealText: {
+    color: COLORS.danger,
+    fontSize: 14,
+    fontWeight: '700',
   },
   vaccineGroupHeader: {
     flexDirection: 'row',
@@ -892,7 +1422,42 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
     fontSize: 14,
     color: COLORS.neutralDark,
+    marginBottom: 12,
+  },
+  vetHistoryBox: {
     marginBottom: 14,
+  },
+  vetHistoryLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.neutralMedium,
+    marginBottom: 6,
+  },
+  vetHistoryList: {
+    gap: 8,
+  },
+  vetChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: COLORS.secondaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.neutralLight,
+  },
+  vetChipSelected: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  vetChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.neutralDark,
+  },
+  vetChipTextSelected: {
+    color: COLORS.white,
   },
   photoOption: {
     flexDirection: 'row',

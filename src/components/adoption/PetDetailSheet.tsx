@@ -1,24 +1,30 @@
 // src/components/adoption/PetDetailSheet.tsx
-import React from 'react'; // librería base de React
-import { View, Text, Image, TouchableOpacity, ScrollView, StyleSheet } from 'react-native'; // componentes de interfaz
-import { Ionicons } from '@expo/vector-icons'; // iconos vectoriales
-import { BottomSheet } from '../shared/BottomSheet'; // hoja deslizable fluida sin parpadeo
-import { AdoptionPet } from './AdoptionPetCard'; // tipo de datos de la mascota
+import React from 'react';
+import { View, Text, Image, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { BottomSheet } from '../shared/BottomSheet';
+import { AdoptionPet } from './AdoptionPetCard';
+
+type AdoptionPetItem = AdoptionPet & { ownerId?: string };
 
 interface PetDetailSheetProps {
-  pet: AdoptionPet | null;
+  pet: AdoptionPetItem | null;
   isFavorite: boolean;
+  isOwner?: boolean; // true solo si el usuario autenticado creó esta publicación
   onClose: () => void;
   onToggleFavorite: (id: string) => void;
   onContactWhatsApp: (pet: AdoptionPet) => void;
+  onDelete?: (pet: AdoptionPetItem) => void;
 }
 
 export const PetDetailSheet = ({
   pet,
   isFavorite,
+  isOwner = false,
   onClose,
   onToggleFavorite,
   onContactWhatsApp,
+  onDelete,
 }: PetDetailSheetProps) => {
   return (
     <BottomSheet visible={pet !== null} onClose={onClose} title={pet?.name || 'Perfil'}>
@@ -70,7 +76,7 @@ export const PetDetailSheet = ({
           <Text style={styles.sectionLabel}>Sobre {pet.name}</Text>
           <Text style={styles.description}>{pet.description}</Text>
 
-          {/* Fila de acciones: botón de favorito y botón principal de WhatsApp */}
+          {/* Fila de acciones: favorito y contacto directo por WhatsApp */}
           <View style={styles.actionsRow}>
             <TouchableOpacity
               style={styles.favBtn}
@@ -93,6 +99,18 @@ export const PetDetailSheet = ({
               <Text style={styles.whatsappButtonText}>Contactar por WhatsApp</Text>
             </TouchableOpacity>
           </View>
+
+          {/* Botón de eliminar visible únicamente para el dueño de la publicación */}
+          {isOwner && onDelete && (
+            <TouchableOpacity
+              style={styles.deleteButton}
+              onPress={() => onDelete(pet)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="trash-outline" size={18} color="#E53935" />
+              <Text style={styles.deleteButtonText}>Eliminar publicación</Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
       )}
     </BottomSheet>
@@ -155,7 +173,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginBottom: 6,
+    marginBottom: 10,
   },
   favBtn: {
     width: 48,
@@ -181,5 +199,20 @@ const styles = StyleSheet.create({
     color: '#FFF8DF',
     fontSize: 14,
     fontWeight: 'bold',
+  },
+  deleteButton: {
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#FFEBEE',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  deleteButtonText: {
+    color: '#E53935',
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

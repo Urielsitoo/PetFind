@@ -11,20 +11,31 @@ import {
   Alert,
   Share,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context'; // protege márgenes del notch superior
-import { Ionicons } from '@expo/vector-icons'; // iconos vectoriales
-import { COLORS, SPACING, TYPOGRAPHY, SHADOWS } from '../config/theme'; // paleta oficial de PetFind
-import { BottomSheet } from '../components/shared/BottomSheet'; // menú deslizable del botón +
-import { PostCard, PostItem } from '../components/home/PostCard'; // tarjeta de publicación sin guardado
-import { CreatePostSheet } from '../components/home/CreatePostSheet'; // editor completo con mapa
-import { UserProfileModal, VisitedUserProfile } from '../components/home/UserProfileModal'; // perfil de otros usuarios
-import { PostLocationMapModal } from '../components/home/PostLocationMapModal'; // mapa propio por publicación
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  addDoc,
+  deleteDoc,
+  query,
+  orderBy,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { auth, db } from '../config/firebase';
+import { COLORS, SPACING, TYPOGRAPHY, SHADOWS } from '../config/theme';
+import { BottomSheet } from '../components/shared/BottomSheet';
+import { PostCard, PostItem } from '../components/home/PostCard';
+import { CreatePostSheet } from '../components/home/CreatePostSheet';
+import { UserProfileModal, VisitedUserProfile } from '../components/home/UserProfileModal';
+import { PostLocationMapModal } from '../components/home/PostLocationMapModal';
 import {
   NotificationsModal,
   NotificationItem,
   NotificationSettings,
   DEFAULT_NOTIFICATION_SETTINGS,
-} from '../components/home/NotificationsModal'; // pantalla completa de notificaciones y ajustes
+} from '../components/home/NotificationsModal';
 import {
   StoryGalleryModal,
   StoryEditorModal,
@@ -32,10 +43,19 @@ import {
   StoryItem,
   OverlayTransform,
   STORY_TTL_MS,
-} from '../components/home/StoryModals'; // flujo completo de historias de 24h
+} from '../components/home/StoryModals';
+
+type FeedPost = PostItem & { uid?: string };
 
 export const HomeScreen = ({ navigation }: any) => {
-  // Controladores de ventanas emergentes: menú Crear, editor, galería de historia, notificaciones y perfiles.
+  const currentUid = auth.currentUser?.uid || '';
+  const [currentUser, setCurrentUser] = useState({
+    fullName: auth.currentUser?.displayName || 'Usuario PetFind',
+    username: 'usuario_petfind',
+    avatarUri: undefined as string | undefined,
+  });
+
+  // Estados de modales y hojas inferiores
   const [createMenuVisible, setCreateMenuVisible] = useState(false);
   const [postComposerVisible, setPostComposerVisible] = useState(false);
   const [storyGalleryVisible, setStoryGalleryVisible] = useState(false);
@@ -43,22 +63,73 @@ export const HomeScreen = ({ navigation }: any) => {
   const [visitedUser, setVisitedUser] = useState<VisitedUserProfile | null>(null);
   const [locationMapPost, setLocationMapPost] = useState<PostItem | null>(null);
 
-  // Estados de historias propias y comunitarias, borrador del editor y visor activo.
+  // Estados de historias (propia y comunidad)
   const [myStory, setMyStory] = useState<StoryItem | null>(null);
   const [communityStories, setCommunityStories] = useState<StoryItem[]>([]);
   const [draftStoryUri, setDraftStoryUri] = useState<string | null>(null);
   const [editorVisible, setEditorVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
 
-  // Muro de publicaciones, lista de notificaciones y configuración de notificaciones (Modo descanso, pausas, etc.).
-  const [posts, setPosts] = useState<PostItem[]>([]);
+  // Estados del feed de publicaciones y notificaciones
+  const [posts, setPosts] = useState<FeedPost[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notifSettings, setNotifSettings] = useState<NotificationSettings>(
     DEFAULT_NOTIFICATION_SETTINGS
   );
   const activeAlertsCount = 0;
 
-  // Revisa cada minuto y borra automáticamente cualquier historia que ya cumplió 24 horas.
+  // 1. Carga datos reales del usuario logueado desde Firestore
+  useEffect(() => {
+    if (!currentUid) return;
+    const unsub = onSnapshot(doc(db, 'users', currentUid), (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+        setCurrentUser({
+          fullName: d.fullName || auth.currentUser?.displayName || 'Usuario PetFind',
+          username: d.username || 'usuario_petfind',
+          avatarUri: d.avatarUri || undefined,
+        });
+      }
+    });
+    return () => unsub();
+  }, [currentUid]);
+
+  // 2. Carga publicaciones en tiempo real desde Firestore
+  useEffect(() => {
+    const q = query(collection(db, 'posts'), orderBy('createdAt', 'desc'));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const loaded: FeedPost[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            uid: d.uid || '',
+            userName: d.userName || 'Usuario PetFind',
+            username: d.username || 'usuario_petfind',
+            avatarUri: d.avatarUri || undefined,
+            location: d.location || undefined,
+            latitude: d.latitude,
+            longitude: d.longitude,
+            hasActiveStory: false,
+            timeAgo: 'Reciente',
+            content: d.content || '',
+            imageUrl: d.imageUrl || undefined,
+            likes: d.likes || 0,
+            liked: false,
+            commentsCount: d.commentsCount || 0,
+            sharesCount: d.sharesCount || 0,
+            sharedByMe: false,
+          };
+        });
+        setPosts(loaded);
+      },
+      (err) => console.warn('Error cargando posts:', err)
+    );
+    return () => unsub();
+  }, []);
+
+  // Limpia historias expiradas después de 24 horas
   useEffect(() => {
     const cleanExpired = () => {
       const now = Date.now();
@@ -70,7 +141,6 @@ export const HomeScreen = ({ navigation }: any) => {
     return () => clearInterval(interval);
   }, []);
 
-  // Filtra historias vigentes y manda al final del carrusel las que ya viste (aro gris).
   const now = Date.now();
   const activeMyStory = myStory && now - myStory.createdAt < STORY_TTL_MS ? myStory : null;
   const orderedCommunity = communityStories
@@ -78,9 +148,8 @@ export const HomeScreen = ({ navigation }: any) => {
     .sort((a, b) => Number(a.viewed) - Number(b.viewed));
 
   const viewerQueue: StoryItem[] = activeMyStory ? [activeMyStory, ...orderedCommunity] : orderedCommunity;
-  const unreadCount = notifications.filter((n) => !n.read).length; // prende el punto rojo del corazón
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
-  // Agrega una notificación respetando las pausas y eliminando cualquier duplicado con la misma sourceKey.
   const pushNotification = ({
     sourceKey,
     icon,
@@ -92,10 +161,9 @@ export const HomeScreen = ({ navigation }: any) => {
     message: string;
     thumbnailUri?: string;
   }) => {
-    if (notifSettings.pauseAll) return; // si el usuario pausó las notificaciones push, no agrega nada
+    if (notifSettings.pauseAll) return;
 
     setNotifications((prev) => {
-      // Si ya existía una notificación de ese mismo like/acción, la reemplaza en vez de apilar duplicados.
       const withoutDuplicate = sourceKey ? prev.filter((n) => n.sourceKey !== sourceKey) : prev;
       return [
         {
@@ -112,12 +180,10 @@ export const HomeScreen = ({ navigation }: any) => {
     });
   };
 
-  // Elimina una notificación por su clave única (se usa al quitar un Me gusta en publicación o historia).
   const removeNotificationByKey = (sourceKey: string) => {
     setNotifications((prev) => prev.filter((n) => n.sourceKey !== sourceKey));
   };
 
-  // Abre la galería de historia (espera 280ms si viene del BottomSheet para no bloquear iOS).
   const handleOpenStoryGallery = (fromMenu = false) => {
     if (fromMenu) {
       setCreateMenuVisible(false);
@@ -133,7 +199,7 @@ export const HomeScreen = ({ navigation }: any) => {
     setTimeout(() => setEditorVisible(true), 280);
   };
 
-  // Publica la historia en el carrusel con marca de tiempo para caducar a las 24h.
+  // Publica la historia propia guardando el UID del usuario actual
   const handleShareStory = (data: {
     overlayText?: string;
     textTransform?: OverlayTransform;
@@ -144,6 +210,7 @@ export const HomeScreen = ({ navigation }: any) => {
     if (!draftStoryUri) return;
     const created: StoryItem = {
       id: `my-${Date.now()}`,
+      uid: currentUid,
       userName: 'Tu historia',
       imageUri: draftStoryUri,
       createdAt: Date.now(),
@@ -171,7 +238,6 @@ export const HomeScreen = ({ navigation }: any) => {
     }
   };
 
-  // Da o quita like en una historia; si quita el like también borra la notificación correspondiente.
   const handleToggleStoryLike = (story: StoryItem) => {
     const nextLiked = !story.liked;
     const key = `like-story-${story.id}`;
@@ -189,12 +255,12 @@ export const HomeScreen = ({ navigation }: any) => {
         pushNotification({
           sourceKey: key,
           icon: 'heart',
-          message: `A Usuario PetFind le gustó el estado de ${story.userName}.`,
+          message: `A ${currentUser.fullName} le gustó el estado de ${story.userName}.`,
           thumbnailUri: story.imageUri,
         });
       }
     } else {
-      removeNotificationByKey(key); // quita el aviso al desmarcar el corazón
+      removeNotificationByKey(key);
     }
   };
 
@@ -203,8 +269,8 @@ export const HomeScreen = ({ navigation }: any) => {
     setTimeout(() => setPostComposerVisible(true), 280);
   };
 
-  // Publica un post nuevo arriba del muro guardando también sus coordenadas exactas.
-  const handlePublishPost = ({
+  // Publica el post en Firestore con tu uid, nombre y @usuario reales
+  const handlePublishPost = async ({
     caption,
     imageUri,
     location,
@@ -217,27 +283,75 @@ export const HomeScreen = ({ navigation }: any) => {
     latitude?: number;
     longitude?: number;
   }) => {
-    const newPost: PostItem = {
-      id: Date.now().toString(),
-      userName: 'Usuario PetFind',
-      username: 'usuario_petfind',
-      location: location || undefined,
-      latitude,
-      longitude,
-      hasActiveStory: Boolean(activeMyStory),
-      timeAgo: 'Hace un momento',
-      content: caption,
-      imageUrl: imageUri || undefined,
-      likes: 0,
-      liked: false,
-      commentsCount: 0,
-      sharesCount: 0,
-      sharedByMe: false,
-    };
-    setPosts((prev) => [newPost, ...prev]);
+    try {
+      await addDoc(collection(db, 'posts'), {
+        uid: currentUid,
+        userName: currentUser.fullName,
+        username: currentUser.username,
+        avatarUri: currentUser.avatarUri || null,
+        location: location || null,
+        latitude: latitude ?? null,
+        longitude: longitude ?? null,
+        content: caption,
+        imageUrl: imageUri || null,
+        likes: 0,
+        commentsCount: 0,
+        sharesCount: 0,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      Alert.alert('Error', 'No se pudo publicar en este momento.');
+    }
   };
 
-  // Da o quita like sin duplicar avisos: si se quita el like, se elimina la notificación de la lista.
+  // Solo el dueño de la publicación puede eliminarla
+  const handleDeletePost = (post: FeedPost) => {
+    if (post.uid !== currentUid) return;
+    Alert.alert('Eliminar publicación', '¿Seguro que deseas borrar esta publicación?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Eliminar',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteDoc(doc(db, 'posts', post.id));
+          } catch {
+            Alert.alert('Error', 'No se pudo eliminar la publicación.');
+          }
+        },
+      },
+    ]);
+  };
+
+  // Otros usuarios solo pueden reportar la publicación
+  const handleReportPost = (post: FeedPost) => {
+    Alert.alert(
+      'Reportar publicación',
+      `¿Quieres reportar la publicación de @${post.username} por contenido inapropiado?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Reportar',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await addDoc(collection(db, 'reports'), {
+                postId: post.id,
+                postAuthorUid: post.uid || '',
+                reportedByUid: currentUid,
+                reportedByUsername: currentUser.username,
+                createdAt: serverTimestamp(),
+              });
+              Alert.alert('Reporte enviado', 'Gracias. Revisaremos esta publicación.');
+            } catch {
+              Alert.alert('Error', 'No se pudo enviar el reporte.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleTogglePostLike = (postId: string) => {
     const target = posts.find((p) => p.id === postId);
     if (!target) return;
@@ -258,16 +372,15 @@ export const HomeScreen = ({ navigation }: any) => {
         pushNotification({
           sourceKey: key,
           icon: 'heart',
-          message: 'A Usuario PetFind le gustó tu publicación.',
+          message: `A ${currentUser.fullName} le gustó tu publicación.`,
           thumbnailUri: target.imageUrl,
         });
       }
     } else {
-      removeNotificationByKey(key); // evita acumular 4 notificaciones al dar/quitar like varias veces
+      removeNotificationByKey(key);
     }
   };
 
-  // Solo suma +1 al contador si realmente compartió y respeta el interruptor de "Compartidos".
   const handleSharePost = async (post: PostItem) => {
     try {
       const result = await Share.share({
@@ -296,9 +409,8 @@ export const HomeScreen = ({ navigation }: any) => {
     }
   };
 
-  // Abre tu pestaña Perfil o el modal de perfil completo si se toca otro usuario.
-  const handlePressPostAuthor = (post: PostItem) => {
-    if (post.username === 'usuario_petfind') {
+  const handlePressPostAuthor = (post: FeedPost) => {
+    if (post.uid === currentUid || post.username === currentUser.username) {
       navigation?.navigate('Perfil');
       return;
     }
@@ -321,12 +433,10 @@ export const HomeScreen = ({ navigation }: any) => {
     });
   };
 
-  // Abre el mapa individual de la publicación al tocar su ubicación.
   const handlePressPostLocation = (post: PostItem) => {
     setLocationMapPost(post);
   };
 
-  // Abre la pantalla completa de notificaciones y apaga el puntito rojo marcando todas como leídas.
   const handleOpenNotifications = () => {
     setNotificationsVisible(true);
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
@@ -334,9 +444,9 @@ export const HomeScreen = ({ navigation }: any) => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
+      <StatusBar barStyle="dark-content" />
 
-      {/* Encabezado superior: botón +, título PetFind y corazón de notificaciones. */}
+      {/* Encabezado principal */}
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.headerIconBtn}
@@ -363,7 +473,7 @@ export const HomeScreen = ({ navigation }: any) => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Carrusel horizontal de historias vigentes (< 24h). */}
+        {/* Barra horizontal de historias */}
         <View style={styles.storiesContainer}>
           <ScrollView
             horizontal
@@ -434,7 +544,7 @@ export const HomeScreen = ({ navigation }: any) => {
           </ScrollView>
         </View>
 
-        {/* Tarjeta de acceso rápido hacia la pantalla de Mascotas Perdidas. */}
+        {/* Tarjeta de acceso rápido a alertas cercanas */}
         <View style={styles.mapCard}>
           <View style={styles.mapHeader}>
             <View style={styles.mapTitleRow}>
@@ -483,7 +593,7 @@ export const HomeScreen = ({ navigation }: any) => {
           </TouchableOpacity>
         </View>
 
-        {/* Estado vacío o muro de publicaciones de la comunidad. */}
+        {/* Feed de publicaciones */}
         {posts.length === 0 ? (
           <View style={styles.emptyFeedCard}>
             <View style={styles.emptyIconCircle}>
@@ -495,34 +605,58 @@ export const HomeScreen = ({ navigation }: any) => {
             </Text>
           </View>
         ) : (
-          posts.map((post) => (
-            <PostCard
-              key={post.id}
-              post={{
-                ...post,
-                hasActiveStory: post.username === 'usuario_petfind' ? Boolean(activeMyStory) : post.hasActiveStory,
-              }}
-              onPressAuthor={handlePressPostAuthor}
-              onPressLocation={handlePressPostLocation}
-              onToggleLike={handleTogglePostLike}
-              onComment={(targetPost) => {
-                if (notifSettings.commentsAndReplies) {
-                  pushNotification({
-                    sourceKey: `comment-post-${targetPost.id}`,
-                    icon: 'chatbubble-outline',
-                    message: 'Abriste comentarios en una publicación.',
-                    thumbnailUri: targetPost.imageUrl,
-                  });
-                }
-                Alert.alert('Comentarios', 'Se conectará con Firestore en la siguiente fase.');
-              }}
-              onShare={handleSharePost}
-            />
-          ))
+          posts.map((post) => {
+            const isOwn = post.uid === currentUid;
+            return (
+              <View key={post.id}>
+                <PostCard
+                  post={{
+                    ...post,
+                    hasActiveStory: isOwn ? Boolean(activeMyStory) : post.hasActiveStory,
+                  }}
+                  onPressAuthor={() => handlePressPostAuthor(post)}
+                  onPressLocation={handlePressPostLocation}
+                  onToggleLike={handleTogglePostLike}
+                  onComment={(targetPost) => {
+                    if (notifSettings.commentsAndReplies) {
+                      pushNotification({
+                        sourceKey: `comment-post-${targetPost.id}`,
+                        icon: 'chatbubble-outline',
+                        message: 'Abriste comentarios en una publicación.',
+                        thumbnailUri: targetPost.imageUrl,
+                      });
+                    }
+                    Alert.alert('Comentarios', 'Se conectará con Firestore en la siguiente fase.');
+                  }}
+                  onShare={handleSharePost}
+                />
+                {/* Solo el dueño ve Eliminar; los demás ven Reportar */}
+                <View style={styles.postOwnerBar}>
+                  {isOwn ? (
+                    <TouchableOpacity
+                      style={styles.postActionPill}
+                      onPress={() => handleDeletePost(post)}
+                    >
+                      <Ionicons name="trash-outline" size={15} color="#E53935" />
+                      <Text style={styles.deleteText}>Eliminar publicación</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.postActionPill}
+                      onPress={() => handleReportPost(post)}
+                    >
+                      <Ionicons name="flag-outline" size={15} color="#8C8275" />
+                      <Text style={styles.reportText}>Reportar publicación</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            );
+          })
         )}
       </ScrollView>
 
-      {/* Menú Crear (+) para elegir entre Publicación o Historia. */}
+      {/* Menú para crear publicación o historia */}
       <BottomSheet visible={createMenuVisible} onClose={() => setCreateMenuVisible(false)} title="Crear">
         <TouchableOpacity style={styles.modalOption} onPress={handleOpenPostComposer} activeOpacity={0.75}>
           <View style={styles.modalOptionIcon}>
@@ -539,10 +673,9 @@ export const HomeScreen = ({ navigation }: any) => {
         </TouchableOpacity>
       </BottomSheet>
 
-      {/* Pantalla completa de Notificaciones y Ajustes (Modo descanso, Pausar, Tu contenido). */}
       <NotificationsModal
         visible={notificationsVisible}
-        username="usuario_petfind"
+        username={currentUser.username}
         notifications={notifications}
         settings={notifSettings}
         onChangeSettings={setNotifSettings}
@@ -568,35 +701,38 @@ export const HomeScreen = ({ navigation }: any) => {
         onShare={handleShareStory}
       />
 
+      {/* Visor manual de historias con validación individual de dueño */}
       <StoryViewerModal
         stories={viewerQueue}
         currentIndex={viewerIndex}
+        currentUid={currentUid}
         onChangeIndex={setViewerIndex}
         onMarkViewed={handleMarkStoryViewed}
         onToggleLike={handleToggleStoryLike}
-        onDeleteOwn={() => setMyStory(null)}
+        onDeleteOwn={(storyId) => {
+          if (myStory?.id === storyId && (!myStory.uid || myStory.uid === currentUid)) {
+            setMyStory(null);
+          }
+        }}
       />
 
-      {/* Perfil completo de otros usuarios al tocar su @usuario en el feed. */}
       <UserProfileModal
         visible={visitedUser !== null}
         user={visitedUser}
         onClose={() => setVisitedUser(null)}
       />
 
-      {/* Mapa propio de cada publicación al tocar la ubicación debajo del @usuario. */}
       <PostLocationMapModal
         visible={locationMapPost !== null}
         post={locationMapPost}
         onClose={() => setLocationMapPost(null)}
-        onPressAuthor={handlePressPostAuthor}
+        onPressAuthor={(p) => handlePressPostAuthor(p as FeedPost)}
       />
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  // Encabezado blanco superior y contenedor principal del feed.
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.white,
@@ -625,7 +761,7 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 5,
-    backgroundColor: '#E53935', // punto rojo de notificaciones sin leer
+    backgroundColor: '#E53935',
     borderWidth: 1.5,
     borderColor: COLORS.white,
   },
@@ -640,9 +776,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
   scrollContent: {
-    paddingBottom: 110, // deja espacio para la barra flotante de abajo
+    paddingBottom: 110,
   },
-  // Carrusel de historias con los 3 estados del aro (vacío, activo en terracota y visto en gris).
   storiesContainer: {
     backgroundColor: COLORS.white,
     paddingVertical: 14,
@@ -717,7 +852,6 @@ const styles = StyleSheet.create({
     color: COLORS.neutralDark,
     fontWeight: '500',
   },
-  // Tarjeta de acceso rápido a las alertas cercanas del mapa y tarjeta vacía del muro.
   mapCard: {
     backgroundColor: COLORS.white,
     marginHorizontal: SPACING.lg,
@@ -814,7 +948,34 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 18,
   },
-  // Opciones del menú deslizable Crear (+).
+  postOwnerBar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: SPACING.lg,
+    marginTop: -6,
+    marginBottom: 10,
+  },
+  postActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.neutralLight,
+  },
+  deleteText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#E53935',
+  },
+  reportText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#8C8275',
+  },
   modalOption: {
     flexDirection: 'row',
     alignItems: 'center',

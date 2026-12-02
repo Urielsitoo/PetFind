@@ -1,5 +1,5 @@
 // src/components/home/PostLocationMapModal.tsx
-import React, { useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -10,8 +10,8 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import MapView, { Marker, PROVIDER_DEFAULT } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
+import { OsmMapView } from '../shared/OsmMapView';
 import { PostItem } from './PostCard';
 
 interface PostLocationMapModalProps {
@@ -34,7 +34,18 @@ export const PostLocationMapModal = ({
   onPressAuthor,
 }: PostLocationMapModalProps) => {
   const insets = useSafeAreaInsets();
-  const mapRef = useRef<MapView | null>(null);
+  const [mapCenter, setMapCenter] = useState(FALLBACK_COORDS);
+  const [mapKey, setMapKey] = useState(0);
+
+  useEffect(() => {
+    if (visible && post) {
+      setMapCenter({
+        latitude: post.latitude ?? FALLBACK_COORDS.latitude,
+        longitude: post.longitude ?? FALLBACK_COORDS.longitude,
+      });
+      setMapKey((prev) => prev + 1);
+    }
+  }, [visible, post]);
 
   if (!post) return null;
 
@@ -46,60 +57,31 @@ export const PostLocationMapModal = ({
   const topPadding = Math.max(insets.top, Platform.OS === 'ios' ? 54 : 16);
   const bottomPadding = Math.max(insets.bottom, 18);
 
-  // Vuelve a centrar la cámara del mapa sobre el pin de la publicación al tocar el botón de mira.
+  // Vuelve a centrar el mapa sobre el pin de la publicación al tocar el botón de mira.
   const handleCenterOnPost = () => {
-    mapRef.current?.animateToRegion(
-      {
-        ...targetCoords,
-        latitudeDelta: 0.012,
-        longitudeDelta: 0.012,
-      },
-      450
-    );
+    setMapCenter({ ...targetCoords });
+    setMapKey((prev) => prev + 1);
   };
 
   return (
     <Modal visible={visible} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
       <View style={styles.container}>
-        {/* Mapa interactivo a pantalla completa centrado en la ubicación etiquetada en la publicación. */}
-        <MapView
-          ref={mapRef}
-          provider={PROVIDER_DEFAULT}
+        <OsmMapView
+          key={mapKey}
+          center={mapCenter}
+          zoom={15}
+          markers={[
+            {
+              id: post.id,
+              latitude: targetCoords.latitude,
+              longitude: targetCoords.longitude,
+              title: post.location || 'Ubicación',
+              description: `@${post.username}`,
+              color: '#3D3425',
+            },
+          ]}
           style={StyleSheet.absoluteFill}
-          initialRegion={{
-            ...targetCoords,
-            latitudeDelta: 0.014,
-            longitudeDelta: 0.014,
-          }}
-        >
-          <Marker coordinate={targetCoords}>
-            {/* Pin circular estilo Instagram: foto de la publicación con insignia de ubicación y etiqueta debajo. */}
-            <View style={styles.pinWrapper}>
-              <View style={styles.pinCircleOuter}>
-                {Boolean(post.imageUrl) ? (
-                  <Image source={{ uri: post.imageUrl }} style={styles.pinImage} resizeMode="cover" />
-                ) : (
-                  <View style={styles.pinFallback}>
-                    <Ionicons name="paw" size={26} color="#FFF8DF" />
-                  </View>
-                )}
-
-                <View style={styles.pinMiniBadge}>
-                  <Ionicons name="location" size={12} color="#FFFFFF" />
-                </View>
-              </View>
-
-              <View style={styles.pinLabelCard}>
-                <Text style={styles.pinLocationTitle} numberOfLines={1}>
-                  {post.location || 'Ubicación'}
-                </Text>
-                <Text style={styles.pinAuthorSub} numberOfLines={1}>
-                  @{post.username}
-                </Text>
-              </View>
-            </View>
-          </Marker>
-        </MapView>
+        />
 
         {/* Barra superior flotante: botón < para regresar, píldora con el nombre del lugar y botón para centrar. */}
         <View style={[styles.topBar, { top: topPadding }]}>
@@ -119,7 +101,7 @@ export const PostLocationMapModal = ({
           </TouchableOpacity>
         </View>
 
-        {/* Tarjeta flotante inferior con un resumen limpio de la publicación y acceso rápido al perfil del autor. */}
+        {/* Tarjeta flotante inferior con resumen de la publicación y acceso rápido al perfil del autor. */}
         <View style={[styles.bottomCardWrapper, { bottom: bottomPadding }]}>
           <TouchableOpacity
             style={styles.bottomCard}
@@ -161,69 +143,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#E8DFCE',
   },
-  // Pin circular personalizado con la foto de la publicación y su etiqueta oscura debajo.
-  pinWrapper: {
-    alignItems: 'center',
-  },
-  pinCircleOuter: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    borderWidth: 3.5,
-    borderColor: '#FFFFFF',
-    backgroundColor: '#3D3425',
-    position: 'relative',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  pinImage: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 31,
-  },
-  pinFallback: {
-    flex: 1,
-    borderRadius: 31,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#3D3425',
-  },
-  pinMiniBadge: {
-    position: 'absolute',
-    bottom: -2,
-    right: -2,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#3D3425',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  pinLabelCard: {
-    marginTop: 6,
-    backgroundColor: 'rgba(61, 52, 37, 0.94)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-    alignItems: 'center',
-    maxWidth: 190,
-  },
-  pinLocationTitle: {
-    color: '#FFF8DF',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  pinAuthorSub: {
-    color: '#E8DFCE',
-    fontSize: 11,
-    marginTop: 1,
-  },
-  // Controles flotantes de la parte superior (regresar, nombre del lugar y centrar).
   topBar: {
     position: 'absolute',
     left: 16,
@@ -267,7 +186,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#3D3425',
   },
-  // Tarjeta inferior en tono blanco/crema con miniatura de la foto y acceso al autor.
   bottomCardWrapper: {
     position: 'absolute',
     left: 16,

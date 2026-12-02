@@ -1,5 +1,5 @@
 // src/screens/ProfileScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -10,26 +10,26 @@ import {
   StatusBar,
   Dimensions,
   Image,
-  Switch,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context'; // protege márgenes superiores en iOS y Android
-import { Ionicons } from '@expo/vector-icons'; // iconos vectoriales
-import { BottomSheet } from '../components/shared/BottomSheet'; // ventanas deslizables de menú y foto
-import { MediaGalleryModal, pickImageNative } from '../components/shared/PhotoPickerField'; // cámara y galería
-import { EditProfileSheet, ProfileData } from '../components/profile/EditProfileSheet'; // editor de datos del perfil
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { doc, onSnapshot, setDoc, collection, query, where } from 'firebase/firestore';
+import { auth, db } from '../config/firebase';
+import { BottomSheet } from '../components/shared/BottomSheet';
+import { MediaGalleryModal, pickImageNative } from '../components/shared/PhotoPickerField';
+import { EditProfileSheet, ProfileData } from '../components/profile/EditProfileSheet';
 import {
   ProfileQrModal,
   CreateHighlightSheet,
   HighlightViewerModal,
   HighlightItem,
-} from '../components/profile/ProfileExtrasModals'; // pantalla QR y flujo de historias destacadas
+} from '../components/profile/ProfileExtrasModals';
 
-// Calcula el tamaño exacto de cada cuadro para la cuadrícula de 3 columnas estilo Instagram.
 const { width } = Dimensions.get('window');
 const GRID_ITEM_SIZE = (width - 4) / 3;
 
 interface ProfileScreenProps {
-  onLogout?: () => void; // regresa a LoginScreen al cerrar sesión
+  onLogout?: () => void;
 }
 
 interface UserPost {
@@ -37,25 +37,37 @@ interface UserPost {
   imageUrl: string;
 }
 
+// Estructura ligera de cada mascota sincronizada desde Mi Compañero
+interface ProfilePetItem {
+  id: string;
+  name: string;
+  species: string;
+  breed: string;
+  age: string;
+  customPhotoUri?: string;
+  appliedVaccines?: any[];
+}
+
 export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
-  // Datos principales del perfil; se sincronizarán con Firestore en la fase de Firebase.
+  // Datos principales del perfil del usuario
   const [profile, setProfile] = useState<ProfileData>({
-    fullName: 'Usuario PetFind',
+    fullName: auth.currentUser?.displayName || 'Usuario PetFind',
     username: 'usuario_petfind',
     bio: 'Amante de los animales y parte de la comunidad PetFind.',
-    location: 'Camargo, Tamps.',
+    location: '',
   });
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
 
-  // Contadores y listas del perfil: pestaña activa (Publicaciones o Mascotas), destacadas y privacidad.
+  // Estados de pestañas, publicaciones, mascotas y privacidad
   const [activeTab, setActiveTab] = useState<'posts' | 'pets'>('posts');
-  const [userPosts] = useState<UserPost[]>([]);
-  const [followersCount] = useState(0);
-  const [petsCount] = useState(0);
-  const [isPetsPrivate, setIsPetsPrivate] = useState(false); // controla si otros usuarios pueden ver tus mascotas
-  const [highlights, setHighlights] = useState<HighlightItem[]>([]); // historias destacadas guardadas en el perfil
+  const [userPosts, setUserPosts] = useState<UserPost[]>([]);
+  const [userPets, setUserPets] = useState<ProfilePetItem[]>([]);
+  const [followersCount, setFollowersCount] = useState(0);
+  const [petsCount, setPetsCount] = useState(0);
+  const [isPetsPrivate, setIsPetsPrivate] = useState(false);
+  const [highlights, setHighlights] = useState<HighlightItem[]>([]);
 
-  // Controladores de menús y modales secundarios del perfil.
+  // Estados de modales y hojas inferiores
   const [menuVisible, setMenuVisible] = useState(false);
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [avatarSheetVisible, setAvatarSheetVisible] = useState(false);
@@ -64,7 +76,73 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
   const [createHighlightVisible, setCreateHighlightVisible] = useState(false);
   const [activeHighlight, setActiveHighlight] = useState<HighlightItem | null>(null);
 
-  // Abre el editor de perfil; si viene desde el menú espera 280 ms para no encimar Modals en iOS.
+  // Sincroniza en tiempo real el perfil, mascotas, privacidad y publicaciones desde Firestore
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+
+    const unsubUser = onSnapshot(doc(db, 'users', uid), (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        setProfile({
+          fullName: data.fullName || auth.currentUser?.displayName || 'Usuario PetFind',
+          username: data.username || 'usuario_petfind',
+          bio: data.bio ?? 'Amante de los animales y parte de la comunidad PetFind.',
+          location: data.location || '',
+        });
+        setAvatarUri(data.avatarUri || null);
+        setFollowersCount(data.followersCount || 0);
+        const listPets = Array.isArray(data.pets) ? data.pets : [];
+        setUserPets(listPets);
+        setPetsCount(typeof data.petsCount === 'number' ? data.petsCount : listPets.length);
+        setIsPetsPrivate(Boolean(data.isPetsPrivate));
+      }
+    });
+
+    const postsQuery = query(collection(db, 'posts'), where('uid', '==', uid));
+    const unsubPosts = onSnapshot(postsQuery, (snap) => {
+      const list: UserPost[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d.imageUrl) {
+          list.push({ id: docSnap.id, imageUrl: d.imageUrl });
+        }
+      });
+      setUserPosts(list);
+    });
+
+    return () => {
+      unsubUser();
+      unsubPosts();
+    };
+  }, []);
+
+  // Guarda cambios parciales del perfil en Firestore
+  const syncUserField = async (fields: Record<string, any>) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    try {
+      await setDoc(doc(db, 'users', uid), fields, { merge: true });
+    } catch (e) {
+      console.warn('Error actualizando perfil en Firestore:', e);
+    }
+  };
+
+  const handleSaveProfile = (updated: ProfileData) => {
+    setProfile(updated);
+    syncUserField({
+      fullName: updated.fullName,
+      username: updated.username,
+      bio: updated.bio,
+      location: updated.location,
+    });
+  };
+
+  const handleUpdateAvatar = (uri: string | null) => {
+    setAvatarUri(uri);
+    syncUserField({ avatarUri: uri });
+  };
+
   const handleOpenEditProfile = (fromMenu = false) => {
     if (fromMenu) {
       setMenuVisible(false);
@@ -74,7 +152,6 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
     }
   };
 
-  // Abre la pantalla de Código QR para compartir el perfil (también respeta la pausa si viene del menú).
   const handleOpenQrModal = (fromMenu = false) => {
     if (fromMenu) {
       setMenuVisible(false);
@@ -84,32 +161,27 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
     }
   };
 
-  // Abre la cámara nativa para tomar la foto de perfil con recorte cuadrado 1:1.
   const handleTakeAvatarPhoto = () => {
     setAvatarSheetVisible(false);
     setTimeout(async () => {
       const uri = await pickImageNative('camera', [1, 1]);
-      if (uri) setAvatarUri(uri);
+      if (uri) handleUpdateAvatar(uri);
     }, 280);
   };
 
-  // Abre la cuadrícula de galería para elegir una foto de perfil.
   const handleOpenAvatarGallery = () => {
     setAvatarSheetVisible(false);
     setTimeout(() => setGalleryVisible(true), 280);
   };
 
-  // Agrega una historia destacada nueva al principio del carrusel del perfil.
   const handleAddHighlight = (item: HighlightItem) => {
     setHighlights((prev) => [item, ...prev]);
   };
 
-  // Elimina una historia destacada por su identificador único.
   const handleDeleteHighlight = (id: string) => {
     setHighlights((prev) => prev.filter((item) => item.id !== id));
   };
 
-  // Pide confirmación antes de cerrar sesión y ejecuta onLogout para volver al LoginScreen.
   const handleLogoutConfirm = () => {
     setMenuVisible(false);
     Alert.alert('Cerrar sesión', '¿Seguro que deseas salir de tu cuenta?', [
@@ -126,9 +198,9 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <StatusBar barStyle="dark-content" />
 
-      {/* Barra superior estilo Instagram: @usuario a la izquierda y botón QR + menú a la derecha. */}
+      {/* Barra superior con nombre de usuario, QR y menú */}
       <View style={styles.topBar}>
         <Text style={styles.usernameTitle} numberOfLines={1}>
           @{profile.username}
@@ -158,10 +230,9 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Cabecera blanca del perfil: foto editable, 3 contadores, bio, botones y carrusel de Destacadas. */}
+        {/* Cabecera del perfil: foto, estadísticas, biografía y destacadas */}
         <View style={styles.profileHeaderSection}>
           <View style={styles.avatarStatsRow}>
-            {/* Avatar circular tocable para cambiar o quitar la foto de perfil. */}
             <TouchableOpacity
               style={styles.avatarWrapper}
               onPress={() => setAvatarSheetVisible(true)}
@@ -179,7 +250,6 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
               </View>
             </TouchableOpacity>
 
-            {/* Contadores oficiales: Publicaciones, Seguidores y Mascotas. */}
             <View style={styles.statsContainer}>
               <View style={styles.statItem}>
                 <Text style={styles.statNumber}>{userPosts.length}</Text>
@@ -196,7 +266,6 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
             </View>
           </View>
 
-          {/* Nombre visible, biografía y ciudad del usuario. */}
           <View style={styles.bioSection}>
             <Text style={styles.fullName}>{profile.fullName}</Text>
             {profile.bio.length > 0 && <Text style={styles.bioText}>{profile.bio}</Text>}
@@ -208,7 +277,6 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
             )}
           </View>
 
-          {/* Fila de botones principales: Editar perfil y Compartir perfil (abre tarjeta con QR). */}
           <View style={styles.actionButtonsRow}>
             <TouchableOpacity
               style={styles.editButton}
@@ -227,7 +295,6 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
             </TouchableOpacity>
           </View>
 
-          {/* Carrusel horizontal de Historias destacadas estilo Instagram (+ Nueva y tus destacadas). */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -268,7 +335,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
           </ScrollView>
         </View>
 
-        {/* Selector de pestañas limpio (sin Guardados): Publicaciones y Mascotas. */}
+        {/* Pestañas de Publicaciones y Mascotas */}
         <View style={styles.tabsRow}>
           <TouchableOpacity
             style={[styles.tabButton, activeTab === 'posts' && styles.tabButtonActive]}
@@ -293,7 +360,6 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
                 size={22}
                 color={activeTab === 'pets' ? '#3D3425' : '#8C8275'}
               />
-              {/* Candadito discreto cuando el usuario activó privacidad en sus mascotas. */}
               {isPetsPrivate && (
                 <Ionicons
                   name="lock-closed"
@@ -305,7 +371,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
           </TouchableOpacity>
         </View>
 
-        {/* Contenido de la pestaña activa: cuadrícula de Publicaciones o sección de Mascotas con privacidad. */}
+        {/* Contenido según la pestaña seleccionada */}
         {activeTab === 'posts' ? (
           userPosts.length === 0 ? (
             <View style={styles.emptyGridContainer}>
@@ -326,47 +392,66 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
               ))}
             </View>
           )
+        ) : isPetsPrivate ? (
+          // Vista cuando la privacidad está activada desde Mi Compañero
+          <View style={styles.emptyGridContainer}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="lock-closed-outline" size={28} color="#3D3425" />
+            </View>
+            <Text style={styles.emptyTitle}>Mascotas en privado</Text>
+            <Text style={styles.emptySubtitle}>
+              Tienes activada la opción "Ocultar mis mascotas" en Mi Compañero. Otros usuarios no pueden ver tu lista de mascotas.
+            </Text>
+          </View>
+        ) : userPets.length === 0 ? (
+          // Vista cuando es público pero todavía no se han registrado mascotas
+          <View style={styles.emptyGridContainer}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="paw-outline" size={28} color="#3D3425" />
+            </View>
+            <Text style={styles.emptyTitle}>Tus compañeros registrados</Text>
+            <Text style={styles.emptySubtitle}>
+              Las mascotas que registres en la pestaña "Mi Compañero" aparecerán aquí automáticamente.
+            </Text>
+          </View>
         ) : (
-          <View style={styles.petsTabContainer}>
-            {/* Control rápido de privacidad para ocultar o mostrar tus mascotas a otros perfiles. */}
-            <View style={styles.privacyCard}>
-              <View style={styles.privacyIconBox}>
-                <Ionicons
-                  name={isPetsPrivate ? 'lock-closed-outline' : 'earth-outline'}
-                  size={20}
-                  color="#3D3425"
-                />
-              </View>
-              <View style={{ flex: 1, paddingRight: 10 }}>
-                <Text style={styles.privacyTitle}>Mascotas en privado</Text>
-                <Text style={styles.privacySub}>
-                  {isPetsPrivate
-                    ? 'Solo tú puedes ver tus mascotas registradas.'
-                    : 'Cualquier usuario que visite tu perfil puede ver tus mascotas.'}
-                </Text>
-              </View>
-              <Switch
-                value={isPetsPrivate}
-                onValueChange={setIsPetsPrivate}
-                trackColor={{ false: '#E0D7C6', true: '#3D3425' }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
+          // Lista real de mascotas registradas (vista tal como la ven otros usuarios)
+          <View style={styles.petsListContainer}>
+            <Text style={styles.petsSectionHeading}>Tus compañeros registrados</Text>
+            {userPets.map((pet) => (
+              <View key={pet.id} style={styles.petRowCard}>
+                {pet.customPhotoUri ? (
+                  <Image
+                    source={{ uri: pet.customPhotoUri }}
+                    style={styles.petRowAvatar}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={styles.petRowAvatarFallback}>
+                    <Ionicons name="paw" size={24} color="#3D3425" />
+                  </View>
+                )}
 
-            <View style={styles.emptyGridContainer}>
-              <View style={styles.emptyIconCircle}>
-                <Ionicons name="paw-outline" size={28} color="#3D3425" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.petRowName}>{pet.name}</Text>
+                  <Text style={styles.petRowMeta}>
+                    {pet.species} • {pet.breed} • {pet.age}
+                  </Text>
+                </View>
+
+                <View style={styles.petVaccinePill}>
+                  <Ionicons name="shield-checkmark-outline" size={14} color="#2E7D32" />
+                  <Text style={styles.petVaccinePillText}>
+                    {pet.appliedVaccines?.length || 0} vac.
+                  </Text>
+                </View>
               </View>
-              <Text style={styles.emptyTitle}>Tus compañeros registrados</Text>
-              <Text style={styles.emptySubtitle}>
-                Las mascotas que registres en la pestaña "Mi Compañero" aparecerán aquí automáticamente al conectar Firebase.
-              </Text>
-            </View>
+            ))}
           </View>
         )}
       </ScrollView>
 
-      {/* Menú deslizable de cuenta: Editar perfil, Código QR, Privacidad de mascotas y Cerrar sesión. */}
+      {/* Menú lateral de cuenta (sin el interruptor duplicado de privacidad) */}
       <BottomSheet
         visible={menuVisible}
         onClose={() => setMenuVisible(false)}
@@ -396,19 +481,6 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
           <Ionicons name="chevron-forward" size={18} color="#8C8275" />
         </TouchableOpacity>
 
-        <View style={styles.menuOption}>
-          <View style={styles.menuOptionIcon}>
-            <Ionicons name="lock-closed-outline" size={20} color="#3D3425" />
-          </View>
-          <Text style={styles.menuOptionText}>Mascotas en privado</Text>
-          <Switch
-            value={isPetsPrivate}
-            onValueChange={setIsPetsPrivate}
-            trackColor={{ false: '#E0D7C6', true: '#3D3425' }}
-            thumbColor="#FFFFFF"
-          />
-        </View>
-
         <View style={styles.menuDivider} />
 
         <TouchableOpacity
@@ -423,7 +495,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
         </TouchableOpacity>
       </BottomSheet>
 
-      {/* Hoja para cambiar o quitar la foto de perfil. */}
+      {/* Opciones para cambiar foto de perfil */}
       <BottomSheet
         visible={avatarSheetVisible}
         onClose={() => setAvatarSheetVisible(false)}
@@ -455,7 +527,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
           <TouchableOpacity
             style={styles.menuOption}
             onPress={() => {
-              setAvatarUri(null);
+              handleUpdateAvatar(null);
               setAvatarSheetVisible(false);
             }}
             activeOpacity={0.75}
@@ -468,14 +540,13 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
         )}
       </BottomSheet>
 
-      {/* Modales reutilizables: galería, edición de perfil, Código QR y destacadas. */}
       <MediaGalleryModal
         visible={galleryVisible}
         title="Foto de perfil"
         onClose={() => setGalleryVisible(false)}
         onPhotoSelected={(uri) => {
           setGalleryVisible(false);
-          setAvatarUri(uri);
+          handleUpdateAvatar(uri);
         }}
       />
 
@@ -483,7 +554,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
         visible={editModalVisible}
         initialData={profile}
         onClose={() => setEditModalVisible(false)}
-        onSave={setProfile}
+        onSave={handleSaveProfile}
       />
 
       <ProfileQrModal
@@ -511,7 +582,6 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  // Contenedor principal y barra superior fija con el @usuario, icono QR y menú.
   safeArea: {
     flex: 1,
     backgroundColor: '#FFFFFF',
@@ -546,11 +616,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFF8DF',
   },
-  // Deja espacio libre abajo para que la barra flotante no tape el contenido.
   scrollContent: {
     paddingBottom: 110,
   },
-  // Bloque blanco superior con avatar, 3 contadores, bio, botones y destacadas.
   profileHeaderSection: {
     backgroundColor: '#FFFFFF',
     paddingHorizontal: 18,
@@ -669,7 +737,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  // Carrusel horizontal de historias destacadas debajo de los botones.
   highlightsList: {
     paddingTop: 16,
     paddingBottom: 2,
@@ -712,7 +779,6 @@ const styles = StyleSheet.create({
     color: '#3D3425',
     fontWeight: '500',
   },
-  // Pestañas de Publicaciones y Mascotas.
   tabsRow: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
@@ -736,40 +802,64 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  // Tarjeta de privacidad dentro de la pestaña Mascotas y cuadrícula de fotos.
-  petsTabContainer: {
-    paddingTop: 14,
+  petsListContainer: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    gap: 10,
   },
-  privacyCard: {
+  petsSectionHeading: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#3D3425',
+    marginBottom: 2,
+  },
+  petRowCard: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    marginHorizontal: 16,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E8DFCE',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    padding: 12,
     gap: 12,
   },
-  privacyIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  petRowAvatar: {
+    width: 54,
+    height: 54,
+    borderRadius: 14,
+    backgroundColor: '#F5EFE0',
+  },
+  petRowAvatarFallback: {
+    width: 54,
+    height: 54,
+    borderRadius: 14,
     backgroundColor: '#F5EFE0',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  privacyTitle: {
-    fontSize: 14,
+  petRowName: {
+    fontSize: 15,
     fontWeight: '700',
     color: '#3D3425',
   },
-  privacySub: {
-    fontSize: 12,
-    color: '#8C8275',
+  petRowMeta: {
+    fontSize: 12.5,
+    color: '#6E6252',
     marginTop: 2,
-    lineHeight: 16,
+  },
+  petVaccinePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F5E9',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
+    gap: 4,
+  },
+  petVaccinePillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#2E7D32',
   },
   emptyGridContainer: {
     alignItems: 'center',
@@ -813,7 +903,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  // Filas de opciones dentro de los BottomSheet de cuenta y foto de perfil.
   menuOption: {
     flexDirection: 'row',
     alignItems: 'center',
