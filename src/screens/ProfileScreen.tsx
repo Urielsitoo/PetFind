@@ -928,4 +928,4 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFECE6',
     marginVertical: 6,
   },
-});
+}); 
