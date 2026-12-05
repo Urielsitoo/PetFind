@@ -1,20 +1,17 @@
 import React, { useEffect } from 'react';
-import { View, StyleSheet, ActivityIndicator, Image } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, Image } from 'react-native';
 
 export const SplashScreen = ({ navigation }: any) => {
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (navigation?.replace) {
-        navigation.replace('Login');
-      }
-    }, 2500);
+      navigation.replace('Login');
+    }, 2000);
 
     return () => clearTimeout(timer);
   }, [navigation]);
 
   return (
     <View style={styles.container}>
-      {/* Contenedor que recorta las esquinas blancas del logo */}
       <View style={styles.logoClipContainer}>
         <Image
           source={require('../../assets/logo.jpeg')}
@@ -22,6 +19,8 @@ export const SplashScreen = ({ navigation }: any) => {
           resizeMode="cover"
         />
       </View>
+
+      <Text style={styles.title}>PetFind</Text>
 
       <ActivityIndicator size="large" color="#3D3425" style={styles.loader} />
     </View>
@@ -31,21 +30,28 @@ export const SplashScreen = ({ navigation }: any) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFF8DF', // Fondo crema unificado
+    backgroundColor: '#FFF8DF',
     justifyContent: 'center',
     alignItems: 'center',
   },
   logoClipContainer: {
-    width: 220,
-    height: 220,
+    width: 200,
+    height: 200,
     borderRadius: 45,
-    overflow: 'hidden', // Oculta los bordes blancos externos
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
   logoImage: {
-    width: '122%', // Escala levemente para sacar los bordes blancos de la vista
+    width: '122%',
     height: '122%',
+  },
+  title: {
+    fontSize: 34,
+    fontWeight: 'bold',
+    color: '#3D3425',
+    marginTop: 18,
+    letterSpacing: 1,
   },
   loader: {
     position: 'absolute',

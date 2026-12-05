@@ -1,5 +1,3 @@
-// src/config/theme.ts
-
 export const COLORS = {
   // Marca
   primary: '#8B5A2B',       // Café Terracota (Acción principal / Botón prioritario)
