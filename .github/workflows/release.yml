@@ -1,0 +1,66 @@
+﻿name: Build y Release APK (PetFind)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Compilar APK de Android y publicar Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Instalar dependencias
+        run: npm install
+
+      - name: Generar proyecto nativo de Android (Expo Prebuild)
+        env:
+          CI: 1
+        run: npx expo prebuild --platform android --clean
+
+      - name: Compilar APK de produccion con Gradle
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Preparar archivo APK para publicacion
+        run: cp android/app/build/outputs/apk/release/app-release.apk ./PetFind.apk
+
+      - name: Publicar APK en GitHub Releases (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: PetFind v1.0.${{ github.run_number }}
+          body: |
+            ## PetFind v1.0.${{ github.run_number }}
+
+            Compilacion generada automaticamente mediante GitHub Actions desde la rama `main`.
+
+            - **Plataforma:** Android (`.apk`)
+            - **Paquete:** `com.petfind.app`
+            - **Commit:** `${{ github.sha }}`
+
+            Descarga el archivo `PetFind.apk` adjunto para instalar la aplicacion en tu dispositivo Android.
+          files: ./PetFind.apk
+          make_latest: true

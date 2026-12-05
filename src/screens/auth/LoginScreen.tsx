@@ -325,7 +325,24 @@ export const LoginScreen = ({ navigation }: any) => {
             />
           </View>
           <Text style={styles.title}>PetFind</Text>
-          <Text style={styles.subtitle}>Inicia sesión para cuidar a tu compañero</Text>
+          <Text style={styles.subtitle}>
+            La comunidad que une, protege y cuida a cada mascota
+          </Text>
+
+          <View style={styles.marketingPillsRow}>
+            <View style={styles.marketingPill}>
+              <Ionicons name="location-outline" size={13} color="#3D3425" />
+              <Text style={styles.marketingPillText}>Mapa en vivo</Text>
+            </View>
+            <View style={styles.marketingPill}>
+              <Ionicons name="heart-outline" size={13} color="#3D3425" />
+              <Text style={styles.marketingPillText}>Adopción</Text>
+            </View>
+            <View style={styles.marketingPill}>
+              <Ionicons name="medkit-outline" size={13} color="#3D3425" />
+              <Text style={styles.marketingPillText}>Expediente</Text>
+            </View>
+          </View>
         </View>
 
         <View style={styles.form}>
@@ -494,6 +511,29 @@ const styles = StyleSheet.create({
     color: '#6E6252',
     marginTop: 4,
     textAlign: 'center',
+  },
+  marketingPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
+  },
+  marketingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F5EFE0',
+    borderWidth: 1,
+    borderColor: '#E8DFCE',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+  },
+  marketingPillText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#3D3425',
   },
   form: {
     gap: 14,
