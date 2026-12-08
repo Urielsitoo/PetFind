@@ -94,6 +94,8 @@ La aplicación opera mediante una arquitectura reactiva sincronizada en tiempo r
    - Visualización de datos del usuario, galería de publicaciones propias, código QR del perfil y listado de mascotas registradas (mostrando automáticamente un aviso de privacidad si el usuario activó el modo privado).
    - Edición de perfil y fotografía (`EditProfileSheet`, `ProfileExtrasModals`).
 
+![Todo lo que tu mascota necesita en un solo lugar](./assets/banner-medio.jpg)
+
 ---
 
 ## Estructura de la Base de Datos (Cloud Firestore)
@@ -335,3 +337,7 @@ Sigue estos procedimientos para generar los binarios nativos de forma local:
 | **`v0.9.0-beta`** | `feature/adopcion` | Flujo de autenticación con Firebase, carnet de vacunación en *Mi Compañero* y navegación base de 5 pestañas. |
 | **`v0.2.0-beta`** | `feature/adopcion` | Diseño inicial de `CompanionScreen` y configuración de pestañas inferiores. |
 | **`v0.1.0-alpha`** | `main` | Inicialización del repositorio, estructura base de Expo y definición de paleta de colores. |
+
+---
+
+[![No lo dudes, mantén a tus mascotas protegidas - Descarga PetFind](./assets/banner-final.jpg)](https://github.com/Urielsitoo/PetFind/releases/latest)
