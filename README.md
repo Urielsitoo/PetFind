@@ -9,8 +9,6 @@
 
 ---
 
-## Marketing de la Aplicación
-
 ![PetFind - La comunidad que une, protege y cuida a cada mascota](./assets/banner-marketing.jpg)
 
 ### Descarga la Aplicación
@@ -43,23 +41,6 @@ PetFind surge para unificar estas necesidades en una herramienta móvil accesibl
 ## Cómo funciona
 
 La aplicación opera mediante una arquitectura reactiva sincronizada en tiempo real con **Cloud Firestore** y protegida por **Firebase Authentication**.
-
-### Flujo de navegación y arquitectura general
-
-```text
-[ SplashScreen ]
-       |
-       v
-[ Autenticación ] ---> LoginScreen (Correo / Google / Facebook / GitHub + Términos)
-       |               RegisterScreen / ForgotPasswordScreen
-       v
-[ MainApp (Navegador de 5 Pestañas) ]
-   ├── 1. Inicio (HomeScreen)       -> Feed, Historias manuales, Ubicación en mapa, Reportes
-   ├── 2. Mapa (MapScreen)          -> OpenStreetMap/Leaflet (OsmMapView), Radio 200 m, Extravíos
-   ├── 3. Adopción                  -> Catálogo filtrable en tiempo real y contacto WhatsApp
-   ├── 4. Mi Compañero              -> Registro de mascotas, Carnet de vacunas, Recordatorios
-   └── 5. Perfil (ProfileScreen)    -> Publicaciones, Mascotas (con privacidad), Edición y QR
-```
 
 ### Módulos principales
 
@@ -100,79 +81,34 @@ La aplicación opera mediante una arquitectura reactiva sincronizada en tiempo r
 
 ## Estructura de la Base de Datos (Cloud Firestore)
 
-PetFind utiliza **Cloud Firestore** como base de datos NoSQL documental en tiempo real, complementada con **Firebase Authentication**. A continuación se detalla el esquema de las colecciones utilizadas:
+PetFind utiliza **Cloud Firestore** como base de datos NoSQL documental en tiempo real, complementada con **Firebase Authentication**.
+
+> **Nota sobre creación de tablas:** Al ser una base de datos NoSQL, **no es necesario ejecutar scripts SQL ni crear tablas manualmente**. Las 5 colecciones se generan de forma automática en Firestore en cuanto se registra el primer usuario o se crea el primer documento desde la aplicación.
 
 ### 1. Colección `users`
 Almacena la información de perfil de cada usuario registrado.
-- Document ID: `uid` (proporcionado por Firebase Auth).
-- Campos:
-  - `uid`: string (ID único del usuario)
-  - `fullName`: string (nombre completo)
-  - `username`: string (nombre de usuario único)
-  - `email`: string (correo electrónico)
-  - `bio`: string (descripción biográfica)
-  - `location`: string (ubicación opcional)
-  - `avatarUri`: string | null (URL de la imagen de perfil)
-  - `followersCount`: number (contador de seguidores)
-  - `petsCount`: number (contador de mascotas registradas)
-  - `isPetsPrivate`: boolean (indica si oculta sus mascotas en el perfil)
-  - `termsAccepted`: boolean (aceptación de términos y condiciones)
-  - `createdAt`: serverTimestamp (fecha de creación)
+- **Document ID:** `uid` (proporcionado por Firebase Auth).
+- **Campos:** `uid` (string), `fullName` (string), `username` (string), `email` (string), `bio` (string), `location` (string), `avatarUri` (string | null), `followersCount` (number), `petsCount` (number), `isPetsPrivate` (boolean), `termsAccepted` (boolean), `createdAt` (serverTimestamp).
 
 ### 2. Colección `posts`
 Contiene las publicaciones del feed de la comunidad.
-- Document ID: generado automáticamente por Firestore.
-- Campos:
-  - `uid`: string (ID del autor)
-  - `authorName`: string (nombre del autor)
-  - `authorAvatar`: string | null (foto del autor)
-  - `content`: string (texto de la publicación)
-  - `imageUri`: string | null (URL de la imagen adjunta)
-  - `location`: object | null (`{ latitude: number, longitude: number, address: string }`)
-  - `createdAt`: serverTimestamp (fecha de publicación)
+- **Document ID:** generado automáticamente por Firestore.
+- **Campos:** `uid` (string), `authorName` (string), `authorAvatar` (string | null), `content` (string), `imageUri` (string | null), `location` (`{ latitude, longitude, address }` | null), `createdAt` (serverTimestamp).
 
 ### 3. Colección `reports` (Historias)
 Historias de duración corta creadas por usuarios.
-- Document ID: generado automáticamente por Firestore.
-- Campos:
-  - `uid`: string (ID del creador)
-  - `authorName`: string
-  - `authorAvatar`: string | null
-  - `content`: string (texto de la historia)
-  - `createdAt`: serverTimestamp
+- **Document ID:** generado automáticamente por Firestore.
+- **Campos:** `uid` (string), `authorName` (string), `authorAvatar` (string | null), `content` (string), `createdAt` (serverTimestamp).
 
 ### 4. Colección `lost_pets`
 Reportes geolocalizados de mascotas extraviadas que se visualizan en el mapa interactivo.
-- Document ID: generado automáticamente por Firestore.
-- Campos:
-  - `uid`: string (ID de quien reporta)
-  - `reporterName`: string
-  - `petName`: string (nombre de la mascota)
-  - `species`: string ('Perro' | 'Gato')
-  - `description`: string (señas particulares, collar, etc.)
-  - `imageUri`: string (fotografía de la mascota)
-  - `latitude`: number (coordenada de pérdida)
-  - `longitude`: number (coordenada de pérdida)
-  - `contactPhone`: string (teléfono de contacto WhatsApp)
-  - `status`: string ('Perdido' | 'Encontrado')
-  - `createdAt`: serverTimestamp
+- **Document ID:** generado automáticamente por Firestore.
+- **Campos:** `uid` (string), `reporterName` (string), `petName` (string), `species` (`'Perro' | 'Gato'`), `description` (string), `imageUri` (string), `latitude` (number), `longitude` (number), `contactPhone` (string), `status` (`'Perdido' | 'Encontrado'`), `createdAt` (serverTimestamp).
 
 ### 5. Colección `adoptions`
 Catálogo de mascotas en busca de un hogar responsable.
-- Document ID: generado automáticamente por Firestore.
-- Campos:
-  - `ownerId`: string (ID del usuario que publica)
-  - `ownerName`: string
-  - `petName`: string
-  - `species`: string ('Perro' | 'Gato')
-  - `breed`: string (raza)
-  - `age`: string
-  - `gender`: string ('Macho' | 'Hembra')
-  - `description`: string
-  - `contactPhone`: string (número de WhatsApp)
-  - `imageUri`: string
-  - `category`: string ('Cachorros' | 'Adultos' | 'Urgentes')
-  - `createdAt`: serverTimestamp
+- **Document ID:** generado automáticamente por Firestore.
+- **Campos:** `ownerId` (string), `ownerName` (string), `petName` (string), `species` (`'Perro' | 'Gato'`), `breed` (string), `age` (string), `gender` (`'Macho' | 'Hembra'`), `description` (string), `contactPhone` (string), `imageUri` (string), `category` (`'Cachorros' | 'Adultos' | 'Urgentes'`), `createdAt` (serverTimestamp).
 
 ---
 
@@ -211,7 +147,7 @@ Catálogo de mascotas en busca de un hogar responsable.
 
 ## Cómo desarrollar
 
-Sigue estos pasos para levantar el entorno local en cualquier equipo:
+Sigue estos pasos en orden para levantar el entorno local sin errores:
 
 1. **Clonar el repositorio:**
    ```bash
@@ -219,16 +155,22 @@ Sigue estos pasos para levantar el entorno local en cualquier equipo:
    cd PetFind
    ```
 
-2. **Instalar dependencias con compatibilidad estricta:**
-   Debido a que React Native 0.88 utiliza React 19, instala usando:
+2. **Instalar dependencias:**
+   Debido a que React Native 0.88 utiliza React 19, instala con `--legacy-peer-deps`:
    ```bash
    npm install --legacy-peer-deps
    ```
 
-3. **Configurar las credenciales de Firebase:**
-   Crea o edita el archivo `src/config/firebase.ts` asegurando que exporte el objeto de configuración correspondiente a tu proyecto en la consola de Firebase:
+3. **Configuración de Firebase y Base de Datos:**
+   - **No requiere archivo `.env` adicional ni scripts SQL.** El proyecto ya incluye `src/config/firebase.ts` configurado para pruebas inmediatas.
+   - **Si deseas conectar tu propia instancia de Firebase**, sigue estos pasos en [Firebase Console](https://console.firebase.google.com/):
+     1. Crea un proyecto nuevo y registra una aplicación **Web** para obtener tu objeto `firebaseConfig`.
+     2. En el menú **Build > Authentication > Sign-in method**, habilita **Correo electrónico/Contraseña** (y opcionalmente Google, Facebook o GitHub si vas a probar OAuth social con tus propias credenciales).
+     3. En **Build > Firestore Database**, haz clic en **Crear base de datos** en modo de prueba (o configura reglas que permitan lectura/escritura a usuarios autenticados: `allow read, write: if request.auth != null;`). No necesitas crear colecciones manualmente; la app creará `users`, `posts`, `reports`, `lost_pets` y `adoptions` al primer uso.
+     4. Abre `src/config/firebase.ts` y reemplaza los valores de `firebaseConfig`:
+
    ```typescript
-   import { initializeApp } from 'firebase/app';
+   import { initializeApp, getApps, getApp } from 'firebase/app';
    import { initializeAuth, getReactNativePersistence } from 'firebase/auth';
    import { getFirestore } from 'firebase/firestore';
    import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -242,7 +184,7 @@ Sigue estos pasos para levantar el entorno local en cualquier equipo:
      appId: "TU_APP_ID"
    };
 
-   const app = initializeApp(firebaseConfig);
+   const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
    const auth = initializeAuth(app, {
      persistence: getReactNativePersistence(AsyncStorage),
    });
@@ -333,10 +275,63 @@ Sigue estos procedimientos para generar los binarios nativos de forma local:
 
 | Versión | Rama | Resumen de cambios |
 | :--- | :--- | :--- |
-| **`v1.0.x`** | `main` | Integración multiplataforma (.apk + .ipa), Firebase Firestore, mapas OpenStreetMap, marketing visual, CI/CD automatizado y documentación final. |
+| **`v1.0.2`** | `main` | Separación del ícono móvil sin texto (`assets/app-icon.png`), recursos PNG en raíz para UPRR App Store, compilación multiplataforma (`.apk` + `.ipa`) y documentación final. |
+| **`v1.0.1`** | `main` | Integración de Firebase Firestore, mapas OpenStreetMap, marketing visual y CI/CD automatizado. |
 | **`v0.9.0-beta`** | `feature/adopcion` | Flujo de autenticación con Firebase, carnet de vacunación en *Mi Compañero* y navegación base de 5 pestañas. |
 | **`v0.2.0-beta`** | `feature/adopcion` | Diseño inicial de `CompanionScreen` y configuración de pestañas inferiores. |
 | **`v0.1.0-alpha`** | `main` | Inicialización del repositorio, estructura base de Expo y definición de paleta de colores. |
+
+---
+
+## Arquitectura General del Sistema
+
+El siguiente diagrama resume el flujo completo de **PetFind**, desde el acceso del usuario y los cinco módulos de navegación hasta los servicios nativos, el backend en Firebase y la canalización de compilación CI/CD:
+
+```mermaid
+flowchart TB
+    User([Usuario Android / iOS]) --> Splash[SplashScreen<br/>assets/logo.jpeg]
+    Splash --> AuthGate{¿Sesión Activa?}
+
+    AuthGate -- No --> AuthFlow[Autenticación]
+    subgraph AuthMod[Módulo de Acceso]
+        AuthFlow --> Login[LoginScreen<br/>Correo / Google / Facebook / GitHub]
+        AuthFlow --> Register[RegisterScreen + TermsModal]
+        AuthFlow --> Forgot[ForgotPasswordScreen]
+    end
+
+    AuthFlow --> FAuth[(Firebase Authentication)]
+    AuthGate -- Sí --> MainTabs[MainApp — Navegador de 5 Pestañas]
+
+    subgraph UI[Módulos Principales]
+        MainTabs --> T1[1. Inicio<br/>Feed, Historias y Reportes]
+        MainTabs --> T2[2. Mapa<br/>Extravíos y Perímetro 200 m]
+        MainTabs --> T3[3. Adopción<br/>Catálogo y Filtros]
+        MainTabs --> T4[4. Mi Compañero<br/>Mascotas, Vacunas y Horarios]
+        MainTabs --> T5[5. Perfil<br/>Galería, QR y Privacidad]
+    end
+
+    subgraph Device[Servicios Nativos y Externos]
+        T1 & T2 & T3 & T5 --> Media[expo-camera / image-picker]
+        T1 & T2 --> Maps[OpenStreetMap + Leaflet<br/>WebView + expo-location]
+        T2 & T3 --> WA[WhatsApp Deep Linking]
+        T4 & FAuth --> Local[AsyncStorage Local]
+    end
+
+    subgraph Cloud[Backend — Cloud Firestore]
+        T5 & AuthFlow --> C1[(users)]
+        T1 --> C2[(posts)]
+        T1 --> C3[(reports)]
+        T2 --> C4[(lost_pets)]
+        T3 --> C5[(adoptions)]
+    end
+
+    subgraph CICD[Distribución Automatizada]
+        Repo[GitHub main] --> Actions[GitHub Actions<br/>release.yml]
+        Actions --> APK[Android: PetFind.apk]
+        Actions --> IPA[iOS: PetFind.ipa]
+        APK & IPA --> Store[GitHub Releases / UPRR App Store]
+    end
+```
 
 ---
 
