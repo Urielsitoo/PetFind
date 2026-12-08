@@ -8,7 +8,7 @@
     ],
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/logo.jpeg",
+    "icon": "./assets/app-icon.png",
     "userInterfaceStyle": "light",
     "splash": {
       "image": "./assets/logo.jpeg",
@@ -23,7 +23,7 @@
       "package": "com.petfind.app",
       "adaptiveIcon": {
         "backgroundColor": "#FFF8DF",
-        "foregroundImage": "./assets/logo.jpeg"
+        "foregroundImage": "./assets/app-icon.png"
       },
       "config": {
         "googleMaps": {
@@ -33,7 +33,7 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/logo.jpeg"
+      "favicon": "./assets/app-icon.png"
     },
     "plugins": [
       "expo-asset",
