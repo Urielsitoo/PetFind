@@ -3,7 +3,20 @@
 > **Proyecto Universitario — Desarrollo de Aplicaciones Móviles**  
 > **Desarrollador:** Uriel (`Urielsitoo`)  
 > **Repositorio Oficial:** [https://github.com/Urielsitoo/PetFind](https://github.com/Urielsitoo/PetFind)  
-> **Última versión compilada (Android APK):** [https://github.com/Urielsitoo/PetFind/releases/latest](https://github.com/Urielsitoo/PetFind/releases/latest)
+> **Descarga Directa (Lanzamiento Multiplataforma):**  
+> - Android APK: [https://github.com/Urielsitoo/PetFind/releases/latest/download/PetFind.apk](https://github.com/Urielsitoo/PetFind/releases/latest/download/PetFind.apk)  
+> - iOS IPA: [https://github.com/Urielsitoo/PetFind/releases/latest/download/PetFind.ipa](https://github.com/Urielsitoo/PetFind/releases/latest/download/PetFind.ipa)
+
+---
+
+## Marketing de la Aplicación
+
+![PetFind - La comunidad que une, protege y cuida a cada mascota](./assets/banner-marketing.jpg)
+
+### Descarga la Aplicación
+Haz clic en el binario correspondiente a tu dispositivo:
+- [**Descargar para Android (.APK)**](https://github.com/Urielsitoo/PetFind/releases/latest/download/PetFind.apk)
+- [**Descargar para iOS (.IPA)**](https://github.com/Urielsitoo/PetFind/releases/latest/download/PetFind.ipa)
 
 ---
 
@@ -83,18 +96,97 @@ La aplicación opera mediante una arquitectura reactiva sincronizada en tiempo r
 
 ---
 
+## Estructura de la Base de Datos (Cloud Firestore)
+
+PetFind utiliza **Cloud Firestore** como base de datos NoSQL documental en tiempo real, complementada con **Firebase Authentication**. A continuación se detalla el esquema de las colecciones utilizadas:
+
+### 1. Colección `users`
+Almacena la información de perfil de cada usuario registrado.
+- Document ID: `uid` (proporcionado por Firebase Auth).
+- Campos:
+  - `uid`: string (ID único del usuario)
+  - `fullName`: string (nombre completo)
+  - `username`: string (nombre de usuario único)
+  - `email`: string (correo electrónico)
+  - `bio`: string (descripción biográfica)
+  - `location`: string (ubicación opcional)
+  - `avatarUri`: string | null (URL de la imagen de perfil)
+  - `followersCount`: number (contador de seguidores)
+  - `petsCount`: number (contador de mascotas registradas)
+  - `isPetsPrivate`: boolean (indica si oculta sus mascotas en el perfil)
+  - `termsAccepted`: boolean (aceptación de términos y condiciones)
+  - `createdAt`: serverTimestamp (fecha de creación)
+
+### 2. Colección `posts`
+Contiene las publicaciones del feed de la comunidad.
+- Document ID: generado automáticamente por Firestore.
+- Campos:
+  - `uid`: string (ID del autor)
+  - `authorName`: string (nombre del autor)
+  - `authorAvatar`: string | null (foto del autor)
+  - `content`: string (texto de la publicación)
+  - `imageUri`: string | null (URL de la imagen adjunta)
+  - `location`: object | null (`{ latitude: number, longitude: number, address: string }`)
+  - `createdAt`: serverTimestamp (fecha de publicación)
+
+### 3. Colección `reports` (Historias)
+Historias de duración corta creadas por usuarios.
+- Document ID: generado automáticamente por Firestore.
+- Campos:
+  - `uid`: string (ID del creador)
+  - `authorName`: string
+  - `authorAvatar`: string | null
+  - `content`: string (texto de la historia)
+  - `createdAt`: serverTimestamp
+
+### 4. Colección `lost_pets`
+Reportes geolocalizados de mascotas extraviadas que se visualizan en el mapa interactivo.
+- Document ID: generado automáticamente por Firestore.
+- Campos:
+  - `uid`: string (ID de quien reporta)
+  - `reporterName`: string
+  - `petName`: string (nombre de la mascota)
+  - `species`: string ('Perro' | 'Gato')
+  - `description`: string (señas particulares, collar, etc.)
+  - `imageUri`: string (fotografía de la mascota)
+  - `latitude`: number (coordenada de pérdida)
+  - `longitude`: number (coordenada de pérdida)
+  - `contactPhone`: string (teléfono de contacto WhatsApp)
+  - `status`: string ('Perdido' | 'Encontrado')
+  - `createdAt`: serverTimestamp
+
+### 5. Colección `adoptions`
+Catálogo de mascotas en busca de un hogar responsable.
+- Document ID: generado automáticamente por Firestore.
+- Campos:
+  - `ownerId`: string (ID del usuario que publica)
+  - `ownerName`: string
+  - `petName`: string
+  - `species`: string ('Perro' | 'Gato')
+  - `breed`: string (raza)
+  - `age`: string
+  - `gender`: string ('Macho' | 'Hembra')
+  - `description`: string
+  - `contactPhone`: string (número de WhatsApp)
+  - `imageUri`: string
+  - `category`: string ('Cachorros' | 'Adultos' | 'Urgentes')
+  - `createdAt`: serverTimestamp
+
+---
+
 ## Prerequisitos
 
 ### Para instalar y utilizar la aplicación
 - **Android:** Dispositivo con Android 8.0 (API 26) o superior, conexión a internet y permiso activado para instalar aplicaciones desde orígenes desconocidos.
-- **iOS:** Dispositivo iPhone con la aplicación **Expo Go** instalada desde la App Store y conexión a internet.
+- **iOS:** Dispositivo iPhone con la aplicación **Expo Go** instalada desde la App Store, o instalación mediante Sideloading/AltStore para el archivo `.ipa`.
 
 ### Para desarrollar y compilar localmente
-- **Node.js** `v20` o `v22` (LTS) y **npm**.
+- **Node.js** `v20.x` o `v22.x` (LTS) y **npm**.
 - **Git** instalado y configurado.
 - **Expo CLI** (se invoca directamente con `npx expo`).
 - **Dispositivo físico con Expo Go** o emulador de Android/iOS.
-- **Java JDK 17** y **Android Studio** *(opcionales: solo necesarios si se desea compilar el archivo `.apk` de forma local en lugar de utilizar el pipeline automático de GitHub Actions)*.
+- **Java JDK 17** y **Android Studio** (para compilar Android).
+- **macOS con Xcode 15+** y **Cocoapods** (para compilar iOS).
 
 ---
 
@@ -110,116 +202,136 @@ La aplicación opera mediante una arquitectura reactiva sincronizada en tiempo r
 | **Mapas y GPS** | OpenStreetMap + Leaflet (`react-native-webview`) + `expo-location` | `14.0.1` / `~58.0.22` | Mapas interactivos gratuitos, perímetro de 200 m y cálculo de distancia |
 | **Cámara y Multimedia** | `expo-camera`, `expo-image-picker`, `expo-media-library` | `~58.0.x` | Captura de fotos con cámara trasera y selección de galería |
 | **Almacenamiento local** | `@react-native-async-storage/async-storage` | `2.2.0` | Persistencia ligera en el dispositivo |
-| **CI/CD** | GitHub Actions + Gradle | `.github/workflows/release.yml` | Compilación automática de APK y publicación en Releases |
+| **CI/CD** | GitHub Actions + Gradle + Xcodebuild | `.github/workflows/release.yml` | Compilación automática de APK e IPA y publicación en Releases |
 | **Identidad Visual** | Paleta personalizada (`src/theme`) | `#FFF8DF`, `#3D3425`, `#C2A649`, `#E8DFCE` | Coherencia estética en todas las pantallas |
 
 ---
 
 ## Cómo desarrollar
 
-### 1. Clonar el repositorio e instalar dependencias
-```bash
-git clone [https://github.com/Urielsitoo/PetFind.git](https://github.com/Urielsitoo/PetFind.git)
-cd PetFind
-npm install
-```
+Sigue estos pasos para levantar el entorno local en cualquier equipo:
 
-### 2. Verificar configuración de Firebase
-Asegúrate de que el archivo `src/config/firebase.ts` contenga las credenciales activas de tu proyecto en Firebase (Authentication y Cloud Firestore).
+1. **Clonar el repositorio:**
+   ```bash
+   git clone [https://github.com/Urielsitoo/PetFind.git](https://github.com/Urielsitoo/PetFind.git)
+   cd PetFind
+   ```
 
-### 3. Iniciar el entorno de desarrollo
-```bash
-npx expo start -c
-```
-- Escanea el código QR desde **Expo Go** en Android o desde la cámara nativa en iOS.
-- Presiona `a` en la terminal para abrir en un emulador de Android configurado.
-- También puedes utilizar los scripts definidos en `package.json`: `npm run start`, `npm run android`, `npm run ios` o `npm run web`.
+2. **Instalar dependencias con compatibilidad estricta:**
+   Debido a que React Native 0.88 utiliza React 19, instala usando:
+   ```bash
+   npm install --legacy-peer-deps
+   ```
 
-### Estructura del proyecto
+3. **Configurar las credenciales de Firebase:**
+   Crea o edita el archivo `src/config/firebase.ts` asegurando que exporte el objeto de configuración correspondiente a tu proyecto en la consola de Firebase:
+   ```typescript
+   import { initializeApp } from 'firebase/app';
+   import { initializeAuth, getReactNativePersistence } from 'firebase/auth';
+   import { getFirestore } from 'firebase/firestore';
+   import AsyncStorage from '@react-native-async-storage/async-storage';
 
-```text
-PetFind/
-├── .github/
-│   └── workflows/
-│       └── release.yml                     # Workflow de CI/CD para compilar y publicar el APK
-├── assets/                                 # Logo e iconos de la aplicación
-├── src/
-│   ├── components/
-│   │   ├── adoption/                       # AdoptionPetCard, PetDetailSheet, PublishAdoptionSheet
-│   │   ├── companion/                      # PetRegistrationModal, companionData
-│   │   ├── home/                           # PostCard, CreatePostSheet, StoryModals,
-│   │   │                                   # PostLocationMapModal, NotificationsModal, UserProfileModal
-│   │   ├── map/                            # LostPetCard, ReportLostPetSheet
-│   │   ├── profile/                        # EditProfileSheet, ProfileExtrasModals
-│   │   └── shared/                         # OsmMapView, BottomSheet, PhotoPickerField
-│   ├── config/
-│   │   └── firebase.ts                     # Inicialización de Firebase Auth y Cloud Firestore
-│   ├── navigation/                         # Configuración de navegación principal y tabs
-│   ├── screens/
-│   │   ├── auth/                           # LoginScreen, RegisterScreen, ForgotPasswordScreen, TermsModal
-│   │   ├── SplashScreen.tsx                # Pantalla inicial
-│   │   ├── HomeScreen.tsx                  # Módulo Inicio (Feed e Historias)
-│   │   ├── MapScreen.tsx                   # Módulo Mapa de Mascotas Perdidas
-│   │   └── ProfileScreen.tsx               # Módulo Perfil y Privacidad
-│   └── services/
-│       └── notificationService.ts          # Gestión de notificaciones
-├── App.tsx                                 # Punto de entrada de la aplicación
-├── app.json                                # Configuración de Expo, esquema OAuth y paquete Android/iOS
-├── eas.json                                # Perfiles de compilación EAS
-├── package.json                            # Dependencias y scripts
-└── tsconfig.json                           # Configuración de TypeScript
-```
+   const firebaseConfig = {
+     apiKey: "TU_API_KEY",
+     authDomain: "tu-proyecto.firebaseapp.com",
+     projectId: "tu-proyecto",
+     storageBucket: "tu-proyecto.appspot.com",
+     messagingSenderId: "TU_SENDER_ID",
+     appId: "TU_APP_ID"
+   };
 
-### Integración Continua (GitHub Actions)
+   const app = initializeApp(firebaseConfig);
+   const auth = initializeAuth(app, {
+     persistence: getReactNativePersistence(AsyncStorage),
+   });
+   const db = getFirestore(app);
 
-Cada `push` realizado a la rama `main` ejecuta automáticamente el flujo definido en `.github/workflows/release.yml`:
+   export { app, auth, db };
+   ```
 
-```text
-[ git push origin main ]
-          |
-          v
-[ GitHub Actions (ubuntu-latest) ]
-   1. Checkout del repositorio
-   2. Instalación de Node.js 22 y Java JDK 17
-   3. Instalación de dependencias (npm install)
-   4. Generación nativa Android (npx expo prebuild --platform android --clean)
-   5. Compilación de binario (./gradlew assembleRelease)
-   6. Publicación automática de PetFind.apk en GitHub Releases (latest)
-```
+4. **Arrancar el servidor de Expo:**
+   ```bash
+   npx expo start -c
+   ```
+   - Escanea el código QR con **Expo Go** en tu dispositivo físico Android o iOS.
+   - Presiona `a` para abrir en emulador Android o `i` para emulador iOS.
+
+---
+
+## Cómo compilarla
+
+Sigue estos procedimientos para generar los binarios nativos de forma local:
+
+### Para compilar Android (`PetFind.apk`)
+
+1. Asegúrate de tener instalado Java JDK 17 y que `ANDROID_HOME` esté configurado en tus variables de entorno.
+2. Genera los archivos nativos de Android:
+   ```bash
+   npx expo prebuild --platform android --clean
+   ```
+3. Accede a la carpeta generada y compila con Gradle:
+   ```bash
+   cd android
+   ./gradlew assembleRelease
+   ```
+4. El archivo ejecutable quedará generado en:  
+   `android/app/build/outputs/apk/release/app-release.apk`
+
+### Para compilar iOS (`PetFind.ipa`)
+
+*(Requiere macOS con Xcode instalado)*
+
+1. Genera los archivos nativos de iOS y descarga las pods:
+   ```bash
+   npx expo prebuild --platform ios --clean
+   ```
+2. Accede al directorio `ios` y ejecuta la compilación sin firma:
+   ```bash
+   cd ios
+   xcodebuild \
+     -workspace PetFind.xcworkspace \
+     -scheme PetFind \
+     -configuration Release \
+     -sdk iphoneos \
+     -destination "generic/platform=iOS" \
+     -derivedDataPath build \
+     CODE_SIGNING_ALLOWED=NO \
+     CODE_SIGNING_REQUIRED=NO \
+     CODE_SIGN_IDENTITY="" \
+     PROVISIONING_PROFILE="" \
+     clean build
+   ```
+3. Empaqueta el ejecutable en formato `.ipa`:
+   ```bash
+   mkdir -p Payload
+   cp -R build/Build/Products/Release-iphoneos/PetFind.app Payload/
+   zip -r -y PetFind.ipa Payload
+   ```
 
 ---
 
 ## Cómo instalar
 
-### Android (descarga directa del APK — recomendado)
+### Android (APK)
+1. Accede al enlace de lanzamientos: [Releases](https://github.com/Urielsitoo/PetFind/releases/latest)
+2. Descarga **`PetFind.apk`** en la sección **Assets**.
+3. Ejecuta el archivo en tu dispositivo Android y confirma la instalación.
 
-No es necesario compilar el proyecto ni instalar herramientas de desarrollo. El archivo instalable se genera y actualiza automáticamente en cada versión publicada en `main`:
-
-1. Ingresa al enlace del lanzamiento más reciente:  
-   [https://github.com/Urielsitoo/PetFind/releases/latest](https://github.com/Urielsitoo/PetFind/releases/latest)
-2. Dentro de la sección **Assets**, descarga el archivo **`PetFind.apk`**.
-3. Abre el archivo descargado desde el administrador de archivos o notificaciones de tu teléfono Android.
-4. Si Android lo solicita, habilita la opción **Instalar aplicaciones desconocidas** y confirma la instalación.
-
-### iOS
-
-Apple exige una cuenta comercial activa de **Apple Developer** con certificados de firma y perfiles de aprovisionamiento privados para generar y distribuir archivos `.ipa` instalables en dispositivos físicos fuera de la App Store. Por este motivo, el flujo automatizado genera únicamente el archivo `.apk` de Android.
-
-Para ejecutar la aplicación en un iPhone:
-1. Descarga **Expo Go** desde la App Store.
-2. Sigue los pasos de la sección **Cómo desarrollar** (`npx expo start -c`) y escanea el código QR con la cámara del dispositivo iOS.
+### iOS (IPA)
+1. Descarga **`PetFind.ipa`** desde [Releases](https://github.com/Urielsitoo/PetFind/releases/latest).
+2. Instala en tu iPhone mediante herramientas de firma local como AltStore, Sideloadly o Xcode.
 
 ---
 
 ## Estrategia de ramas, commits y bitácora
 
-- **`main`:** Rama principal de producción. Cada cambio integrado en esta rama dispara la compilación y publicación automática de una nueva versión en Releases.
-- **`release/v1.0.0` y `feature/*`:** Ramas utilizadas para desarrollar y validar módulos por separado antes de integrarlos a `main`.
-- **Convención de commits:** Prefijos semánticos (`feat:`, `fix:`, `chore:`, `docs:`) acompañados de una descripción concreta de los cambios.
+- **`main`:** Rama principal de producción. Cada push compila y publica automáticamente `.apk` y `.ipa`.
+- **`release/v1.0.0` y `feature/*`:** Ramas de desarrollo por módulos.
+- **Convención de commits:** Prefijos semánticos (`feat:`, `fix:`, `chore:`, `docs:`).
 
 | Versión | Rama | Resumen de cambios |
 | :--- | :--- | :--- |
-| **`v1.0.x`** | `main` | Integración de mapas OpenStreetMap (`OsmMapView`), navegación manual de historias, permisos individuales por usuario (`uid`/`ownerId`), autenticación social, encabezado informativo en Login, CI/CD con GitHub Actions y documentación final. |
+| **`v1.0.x`** | `main` | Integración multiplataforma (.apk + .ipa), Firebase Firestore, mapas OpenStreetMap, marketing visual, CI/CD automatizado y documentación final. |
 | **`v0.9.0-beta`** | `feature/adopcion` | Flujo de autenticación con Firebase, carnet de vacunación en *Mi Compañero* y navegación base de 5 pestañas. |
 | **`v0.2.0-beta`** | `feature/adopcion` | Diseño inicial de `CompanionScreen` y configuración de pestañas inferiores. |
 | **`v0.1.0-alpha`** | `main` | Inicialización del repositorio, estructura base de Expo y definición de paleta de colores. |
