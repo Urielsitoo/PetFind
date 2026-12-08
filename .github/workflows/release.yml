@@ -1,4 +1,4 @@
-﻿name: Build y Release APK (PetFind)
+﻿name: Build y Release APK e IPA (PetFind)
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-android:
-    name: Compilar APK de Android y publicar Release
+    name: Compilar APK de Android
     runs-on: ubuntu-latest
 
     steps:
@@ -44,10 +44,81 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease
 
-      - name: Preparar archivo APK para publicacion
+      - name: Preparar PetFind.apk
         run: cp android/app/build/outputs/apk/release/app-release.apk ./PetFind.apk
 
-      - name: Publicar APK en GitHub Releases (latest)
+      - name: Guardar artefacto Android
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: ./PetFind.apk
+
+  build-ios:
+    name: Compilar IPA de iOS (sin firma)
+    runs-on: macos-latest
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Instalar dependencias
+        run: npm install
+
+      - name: Generar proyecto nativo de iOS (Expo Prebuild)
+        env:
+          CI: 1
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Compilar aplicacion iOS sin firma (xcodebuild)
+        run: |
+          cd ios
+          WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE="" \
+            clean build
+
+      - name: Empaquetar PetFind.ipa
+        run: |
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -y PetFind.ipa Payload
+
+      - name: Guardar artefacto iOS
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: ./PetFind.ipa
+
+  publish-release:
+    name: Publicar APK e IPA en GitHub Releases (latest)
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar binarios compilados
+        uses: actions/download-artifact@v4
+        with:
+          path: ./release-assets
+          merge-multiple: true
+
+      - name: Publicar en GitHub Releases (latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
@@ -55,12 +126,14 @@ jobs:
           body: |
             ## PetFind v1.0.${{ github.run_number }}
 
-            Compilacion generada automaticamente mediante GitHub Actions desde la rama `main`.
+            Compilacion multiplataforma generada automaticamente mediante GitHub Actions desde la rama `main`.
 
-            - **Plataforma:** Android (`.apk`)
-            - **Paquete:** `com.petfind.app`
+            - **Android:** `PetFind.apk` (`com.petfind.app`)
+            - **iOS:** `PetFind.ipa` (`com.petfind.app`, binario sin firma para sideloading/firma local)
             - **Commit:** `${{ github.sha }}`
 
-            Descarga el archivo `PetFind.apk` adjunto para instalar la aplicacion en tu dispositivo Android.
-          files: ./PetFind.apk
+            Descarga el archivo correspondiente a tu plataforma en la seccion de **Assets**.
+          files: |
+            ./release-assets/PetFind.apk
+            ./release-assets/PetFind.ipa
           make_latest: true
